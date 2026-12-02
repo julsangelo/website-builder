@@ -727,6 +727,113 @@ test("compound arrangement reports each responsive source and clears only the ac
   await expect(arrangement.getByText("Flex direction · Default")).toBeVisible();
 });
 
+test("keyboard arrangement and alignment diagrams match the two-button preview and undo at minimum width", async ({ page }) => {
+  const { studio } = fixture([]);
+  const pair = createBlock("button-pair", "grid");
+  pair.metadata = { label: "Button pair" };
+  pair.styles = {
+    base: { height: "160px", gridTemplateColumns: "repeat(2, minmax(0, 1fr))" },
+    tablet: { gridTemplateColumns: "1fr 2fr", gap: "8px 12px" },
+    mobile: { display: "block" },
+  };
+  const first = createBlock("first-button", "button", { buttonLabel: "Learn more" });
+  const second = createBlock("second-button", "button", { buttonLabel: "Get started" });
+  pair.childIds = [first.id, second.id];
+  first.parentId = second.parentId = pair.id;
+  studio.rootIds.push(pair.id);
+  Object.assign(studio.nodes, { [pair.id]: pair, [first.id]: first, [second.id]: second });
+  await openEditor(page, [studio]);
+  await button(row(page, pair.id), "Button pair").click();
+
+  const panel = page.locator("#inspector");
+  const divider = panel.locator('xpath=preceding-sibling::*[@role="separator"][1]');
+  for (let step = 0; step < 5; step++) await divider.press("ArrowRight");
+  await expect.poll(() => panel.evaluate((element) => element.clientWidth)).toBe(240);
+  const viewport = panel.locator('[data-slot="scroll-area-viewport"]').filter({ has: button(page, "Layout") });
+  await expect.poll(() => viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+
+  const arrangement = panel.getByRole("group", { name: "Arrangement", exact: true });
+  const choice = (name: string) => button(arrangement, name);
+  const center = (axis: string) => button(panel.getByRole("group", { name: axis + " choices", exact: true }), "Center");
+  const frame = preview(page, pair.id);
+  const gap = field(page, "Gap amount");
+  const gapDiagram = panel.locator("[data-gap-diagram]");
+  const undo = button(page, "Undo");
+  const expectSelected = async (name: string, mode: string) => {
+    await expect(choice(name)).toHaveAttribute("aria-pressed", "true");
+    await expect(choice(name).locator("[data-layout-diagram]")).toHaveAttribute("data-layout-diagram", mode);
+  };
+  const geometry = () => frame.evaluate((element) => {
+    const [a, b] = [...element.querySelectorAll(":scope > [data-node-id]")].map((child) => child.getBoundingClientRect());
+    const bounds = element.getBoundingClientRect();
+    const scale = bounds.width / parseFloat(getComputedStyle(element).width);
+    return {
+      columnGap: Math.round((b.left - a.right) / scale),
+      rowGap: Math.round((b.top - a.bottom) / scale),
+      sameTop: Math.abs(a.top - b.top) < 1,
+      sameCenter: Math.abs((a.left + a.right) - (b.left + b.right)) < 1,
+      centered: Math.abs((a.left + b.right) - (bounds.left + bounds.right)) < 1,
+    };
+  });
+
+  await expectSelected("Free", "block");
+  await expect(gap).toHaveCount(0);
+  await choice("Row").press("Space");
+  await expect(choice("Row")).toBeFocused();
+  expect(await choice("Row").evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+  await expect(choice("Row")).not.toHaveCSS("box-shadow", "none");
+  await expectSelected("Row", "row");
+  await expect(center("Distribute horizontally").locator('[data-layout-diagram="row"]')).toHaveCSS("justify-content", "center");
+  await center("Distribute horizontally").press("Enter");
+  await center("Align vertically").press("Space");
+  await expect(gapDiagram).toHaveAttribute("data-gap-diagram", "horizontal");
+  await expect(panel.getByRole("combobox", { name: "Gap amount unit" })).toHaveValue("px");
+  await gap.pressSequentially("16");
+  await gap.press("Tab");
+  await expect(frame).toHaveCSS("gap", "16px");
+  await expect.poll(geometry).toMatchObject({ sameTop: true, centered: true, columnGap: 16 });
+  await gap.fill("-1");
+  await expect(gap).toHaveAccessibleDescription("Enter zero or a positive number.");
+  await expect(frame).toHaveCSS("gap", "16px");
+  await gap.press("Escape");
+
+  await choice("Row").press("Tab");
+  await expect(choice("Column")).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expectSelected("Column", "column");
+  await expect(center("Distribute vertically").locator('[data-layout-diagram="column"]')).toHaveCSS("flex-direction", "column");
+  await expect(gapDiagram).toHaveAttribute("data-gap-diagram", "vertical");
+  await expect(frame).toHaveCSS("flex-direction", "column");
+  await expect.poll(geometry).toMatchObject({ sameCenter: true, rowGap: 16 });
+
+  await page.keyboard.press("Tab");
+  await expect(choice("Grid")).toBeFocused();
+  await page.keyboard.press("Space");
+  await expectSelected("Grid", "grid");
+  await expect(field(page, "Column count")).toHaveValue("2");
+  await expect(choice("Grid").locator("[data-layout-diagram]")).toHaveCSS("display", "grid");
+  await expect(gapDiagram).toHaveAttribute("data-gap-diagram", "horizontal");
+  await expect(frame).toHaveCSS("display", "grid");
+  await expect.poll(geometry).toMatchObject({ sameTop: true, columnGap: 16 });
+  await button(panel.getByRole("group", { name: "Column presets" }), "1").press("Enter");
+  await expect(field(page, "Column count")).toHaveValue("1");
+  await expect.poll(async () => (await geometry()).rowGap).toBeGreaterThanOrEqual(16);
+  await undo.click();
+  await expect(field(page, "Column count")).toHaveValue("2");
+  await undo.click();
+  await expectSelected("Column", "column");
+  await expect.poll(geometry).toMatchObject({ sameCenter: true, rowGap: 16 });
+  await undo.click();
+  await expectSelected("Row", "row");
+  await expect.poll(geometry).toMatchObject({ sameTop: true, centered: true, columnGap: 16 });
+  expect(await frame.locator(":scope > [data-node-id]").evaluateAll((children) => children.map((child) =>
+    child.getAttribute("data-node-id")))).toEqual(pair.childIds);
+  const saved = (await stored(page)).document.pages[0].nodes;
+  expect(saved[pair.id].childIds).toEqual(pair.childIds);
+  expect(saved[pair.id].styles.tablet).toEqual(pair.styles.tablet);
+  expect(saved[pair.id].styles.mobile).toEqual(pair.styles.mobile);
+});
+
 test("common Layout controls preserve custom values, group edits for undo, and fit the narrow inspector", async ({ page }) => {
   const { studio } = fixture(["hero"]);
   const root = studio.nodes[studio.rootIds[0]];
@@ -743,6 +850,7 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   await expect(layout.getByRole("group", { name: "Width", exact: true })).toContainText("Custom");
   await expect(field(page, "Column count")).toHaveAttribute("placeholder", "Custom");
   await expect(field(page, "Gap amount")).toHaveAttribute("placeholder", "Custom");
+  await expect(layout.getByRole("group", { name: "Gap", exact: true })).toContainText("Custom · 1rem 3rem");
   const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
   const bounds = (await handle.boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
@@ -767,7 +875,7 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   expect((await stored(page)).document.pages[0].nodes[root.id]).toEqual(root);
 
   await button(page, "Tablet viewport").click();
-  await choice("Arrangement", "Horizontal").click();
+  await choice("Arrangement", "Row").click();
   await choice("Arrangement", "Grid").click();
   await restoreStyle(layout, "Arrange children").click();
   expect((await stored(page)).document.pages[0].nodes[root.id].styles.tablet).toEqual(root.styles.tablet);
@@ -781,7 +889,7 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   expect((await stored(page)).document).toEqual(beforeInvalidCount);
   await field(page, "Column count").press("Escape");
   await expect(field(page, "Column count")).toHaveValue("2");
-  await choice("Arrangement", "Vertical").click();
+  await choice("Arrangement", "Column").click();
   await expect(frame).toHaveCSS("display", "flex");
   await expect(frame).toHaveCSS("flex-direction", "column");
   await button(page, "Undo").click();

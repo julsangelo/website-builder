@@ -1,9 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
-import {
-  AlignHorizontalJustifyStart, AlignHorizontalJustifyCenter, AlignHorizontalJustifyEnd, AlignHorizontalSpaceBetween,
-  AlignVerticalJustifyStart, AlignVerticalJustifyCenter, AlignVerticalJustifyEnd, AlignVerticalSpaceBetween,
-  ArrowDown, ArrowRight, Grid2X2, Link2, Rows2, StretchHorizontal, StretchVertical, Unlink2,
-} from "lucide-react";
+import { Link2, Unlink2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { isContainer, resolveStyles, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
@@ -13,19 +9,72 @@ const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-5
 const units = ["px", "%", "rem", "em", "vw", "vh"];
 const sides = ["Top", "Right", "Bottom", "Left"];
 const arrange = [
-  { value: "block", label: "Free", icon: <Rows2 />, hint: "Use the natural flow of each child" },
-  { value: "row", label: "Horizontal", icon: <ArrowRight />, hint: "Place children in a row" },
-  { value: "column", label: "Vertical", icon: <ArrowDown />, hint: "Stack children from top to bottom" },
-  { value: "grid", label: "Grid", icon: <Grid2X2 />, hint: "Arrange children in columns and rows" },
-];
+  { value: "row", label: "Row", hint: "Place children side by side" },
+  { value: "column", label: "Column", hint: "Stack children from top to bottom" },
+  { value: "grid", label: "Grid", hint: "Arrange children in columns and rows" },
+  { value: "block", label: "Free", hint: "Use the natural flow of each child" },
+] as const;
 const alignments = [
-  { value: "start", label: "Start", horizontal: AlignHorizontalJustifyStart, vertical: AlignVerticalJustifyStart },
-  { value: "center", label: "Center", horizontal: AlignHorizontalJustifyCenter, vertical: AlignVerticalJustifyCenter },
-  { value: "end", label: "End", horizontal: AlignHorizontalJustifyEnd, vertical: AlignVerticalJustifyEnd },
-  { value: "stretch", label: "Stretch", horizontal: StretchHorizontal, vertical: StretchVertical },
-  { value: "space-between", label: "Spread out", horizontal: AlignHorizontalSpaceBetween, vertical: AlignVerticalSpaceBetween },
-];
+  { value: "start", label: "Start" },
+  { value: "center", label: "Center" },
+  { value: "end", label: "End" },
+] as const;
+const stretch = { value: "stretch", label: "Stretch" } as const;
+const distributions = [
+  { value: "space-between", label: "Spread out" },
+  { value: "space-around", label: "Space around" },
+  { value: "space-evenly", label: "Space evenly" },
+] as const;
 const dimensions = [["minWidth", "Min width"], ["maxWidth", "Max width"], ["minHeight", "Min height"], ["maxHeight", "Max height"]] as const;
+
+type Arrangement = typeof arrange[number]["value"];
+type AlignmentProperty = "alignItems" | "justifyContent";
+
+function ExampleChild({ second }: { second?: boolean }) {
+  return <span className={`block rounded-sm bg-current ${second ? "min-h-2 min-w-3" : "min-h-1.5 min-w-2"}`} />;
+}
+
+function LayoutDiagram({ arrangement, columns = 2, direction, property, value }: {
+  arrangement: Arrangement; columns?: number; direction?: StyleValues["flexDirection"];
+  property?: AlignmentProperty; value?: string;
+}) {
+  const grid = arrangement === "grid";
+  const distributing = property === "justifyContent";
+  const display = grid || arrangement === "block" ? arrangement : "flex";
+  const stackInGrid = grid && columns === 1;
+  return (
+    <span aria-hidden="true" data-layout-diagram={arrangement}
+      className="relative h-9 w-full max-w-14 rounded border border-dashed border-zinc-400 p-0.5 text-zinc-600 group-aria-pressed/button:text-orange-700"
+      style={{
+        display, flexDirection: direction ?? (arrangement === "column" ? "column" : "row"),
+        gridTemplateColumns: grid ? distributing
+          ? `repeat(${columns}, ${value === "stretch" ? "auto" : "13px"})` : `repeat(${columns}, minmax(0, 1fr))` : undefined,
+        gridTemplateRows: grid ? `repeat(${stackInGrid ? 2 : 1}, minmax(0, 1fr))` : undefined,
+        justifyContent: distributing ? value : display === "flex" ? "center" : undefined,
+        alignItems: property === "alignItems" ? value : "center",
+        gap: 2,
+      }}>
+      {[false, true].map((second) => (
+        <span key={String(second)} className={grid ? "grid h-full min-w-0 items-[inherit] justify-items-center rounded-sm bg-zinc-100" : "contents"}>
+          <ExampleChild second={second} />
+        </span>
+      ))}
+    </span>
+  );
+}
+
+function GapDiagram({ vertical }: { vertical: boolean }) {
+  return <span aria-hidden="true" data-gap-diagram={vertical ? "vertical" : "horizontal"}
+    className={`flex h-8 w-12 shrink-0 items-center justify-center text-zinc-600 ${vertical ? "flex-col" : ""}`}>
+    <ExampleChild />
+    <span className={vertical ? "h-2 w-2 border-y border-orange-500 bg-orange-100" : "h-2 w-3 border-x border-orange-500 bg-orange-100"} />
+    <ExampleChild second />
+  </span>;
+}
+
+function CustomValue({ value }: { value: string | number }) {
+  return <small className="block text-[11px] wrap-anywhere text-zinc-600">Custom · {value}</small>;
+}
 
 function length(value: unknown) {
   if (typeof value === "number" || value === "0") return { amount: String(value), unit: "px" };
@@ -104,6 +153,8 @@ export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
   const mode = display === "flex" ? direction : display;
   const visible = display !== "none";
   const count = columnCount(style.gridTemplateColumns);
+  const columns = !style.gridTemplateColumns || style.gridTemplateColumns === "none" ? 1 : Math.min(Number(count) || 2, 3);
+  const arrangement = grid ? "grid" : direction.startsWith("column") ? "column" : "row";
   const field = (properties: Property[], label: string, body: ReactNode, fieldId?: string) =>
     <InspectorField key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
       properties={properties} onReset={() => onReset(properties)}>{body}</InspectorField>;
@@ -122,17 +173,19 @@ export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
       {options.map((option) => <option key={option}>{option}</option>)}
     </select>, id + property);
   }
-  function alignment(property: "alignItems" | "justifyContent", horizontal: boolean) {
+  function alignment(property: AlignmentProperty, horizontal: boolean) {
     const align = property === "alignItems";
     const label = (align ? "Align " : "Distribute ") + (horizontal ? "horizontally" : "vertically");
     const value = style[property] ?? "normal";
-    const choices = alignments.filter((item) => item.value !== (align ? "space-between" : "stretch")).map((item) => {
-      const Icon = horizontal ? item.horizontal : item.vertical;
-      return { value: item.value, label: item.label, icon: <Icon /> };
-    });
+    const choices = [...alignments, ...(align ? [stretch] : distributions), ...(!align && grid ? [stretch] : [])].map((item) => ({
+      ...item, icon: <LayoutDiagram arrangement={arrangement} columns={columns} direction={direction} property={property} value={item.value} />,
+    }));
     return field([property], label, <>
-      <InspectorChoices label={label + " choices"} options={choices} value={value} onChange={(next) => onChange({ [property]: next })} />
-      {!choices.some((item) => item.value === value) && <small>{value === "normal" ? "Automatic" : "Custom"}</small>}
+      <InspectorChoices label={label + " choices"} diagramColumns={align ? 4 : 3} options={choices} value={value}
+        onChange={(next) => onChange({ [property]: next })} />
+      {!choices.some((item) => item.value === value) && (value === "normal"
+        ? <small className="block text-[11px] text-zinc-500">Automatic</small>
+        : <CustomValue value={value} />)}
     </>);
   }
   function size(property: "width" | "height", label: string) {
@@ -150,19 +203,32 @@ export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
   const setCount = (next: string) => onChange({ gridTemplateColumns: `repeat(${next}, minmax(0, 1fr))` });
   return <StyleInspectorSection title="Layout">
     {arrangeable && field(["display", "flexDirection"], "Arrange children", <>
-      <InspectorChoices label="Arrangement" options={arrange} value={mode} onChange={(next) =>
-        onChange(next === "row" || next === "column" ? { display: "flex", flexDirection: next } : { display: next })} />
-      {!arrange.some((option) => option.value === mode) && <small>{display === "none" ? "Hidden" : "Custom"}</small>}
+      <InspectorChoices label="Arrangement" diagramColumns={4} value={mode} onChange={(next) =>
+        onChange(next === "row" || next === "column" ? { display: "flex", flexDirection: next } : { display: next })}
+        options={arrange.map((option) => ({
+          ...option, icon: <LayoutDiagram arrangement={option.value} columns={columns} />,
+        }))} />
+      {!arrange.some((option) => option.value === mode) && (display === "none"
+        ? <small>Hidden</small>
+        : <CustomValue value={flex ? `${display} · ${direction}` : display} />)}
     </>)}
     {grid && field(["gridTemplateColumns"], "Grid columns", <>
       <InspectorChoices label="Column presets" value={count} onChange={setCount}
         options={["1", "2", "3", "4"].map((n) => ({ value: n, label: n }))} />
       <InspectorNumber label="Column count" value={count} placeholder={style.gridTemplateColumns ? "Custom" : "Automatic"} onChange={setCount} count />
+      {!count && style.gridTemplateColumns && style.gridTemplateColumns !== "none" && <CustomValue value={style.gridTemplateColumns} />}
+    </>)}
+    {(flex || grid) && field(["gap"], "Gap", <>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1">
+        <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
+        <LengthField label="Gap amount" value={style.gap} placeholder={style.gap && style.gap !== "normal" ? "Custom" : "Automatic"}
+          onChange={(gap) => onChange({ gap })} />
+      </div>
+      {style.gap !== undefined && style.gap !== "normal" && !length(style.gap) && <CustomValue value={style.gap} />}
     </>)}
     {(flex || grid) && <>
       {alignment("alignItems", flex && direction.startsWith("column"))}
       {alignment("justifyContent", grid || direction.startsWith("row"))}
-      {field(["gap"], "Gap", <LengthField label="Gap amount" value={style.gap} placeholder={style.gap && style.gap !== "normal" ? "Custom" : "Automatic"} onChange={(gap) => onChange({ gap })} />)}
     </>}
     {visible && <>
       {size("width", "Width")}{size("height", "Height")}

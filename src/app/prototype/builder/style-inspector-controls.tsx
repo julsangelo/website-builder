@@ -160,16 +160,19 @@ export function AdvancedControls({ children }: { children: ReactNode }) {
   </details>;
 }
 
-export function InspectorChoices({ label, options, value, onChange }: {
+export function InspectorChoices({ label, options, value, onChange, diagramColumns }: {
   label: string;
   options: readonly { value: string; label: string; icon?: ReactNode; hint?: string }[];
   value?: string;
   onChange: (value: string) => void;
+  diagramColumns?: 3 | 4;
 }) {
-  return <div role="group" aria-label={label} className="flex flex-wrap gap-1">
+  const layout = diagramColumns === 4 ? "grid grid-cols-4" : diagramColumns === 3 ? "grid grid-cols-3" : "flex flex-wrap";
+  return <div role="group" aria-label={label} className={layout + " gap-1"}>
     {options.map((option) => <Button key={option.value} size="sm" variant="outline"
       aria-pressed={value === option.value} title={option.hint ?? option.label}
-      className="h-7 gap-1 px-2 text-[11px] aria-pressed:border-orange-400 aria-pressed:bg-orange-50 aria-pressed:text-orange-800"
+      className={(diagramColumns ? "h-auto min-w-0 flex-col whitespace-normal px-0.5 py-1 leading-tight" : "h-7 px-2")
+        + " gap-1 text-[11px] aria-pressed:border-orange-400 aria-pressed:bg-orange-50 aria-pressed:text-orange-800"}
       onClick={() => onChange(option.value)}>{option.icon}{option.label}</Button>)}
   </div>;
 }
