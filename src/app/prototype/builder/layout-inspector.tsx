@@ -2,11 +2,13 @@ import { useId, useState, type ReactNode } from "react";
 import { Link2, Unlink2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { isContainer, resolveStyleProperty, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
 const units = ["px", "%", "rem", "em", "vw", "vh"];
+const lengthPattern = new RegExp(`^(-?(?:\\d+\\.?\\d*|\\.\\d+))(${units.join("|")})?$`, "i");
 const sides = [
   { name: "Top", index: 0, position: "col-start-1 col-end-4 row-start-1 mx-auto w-full max-w-28" },
   { name: "Left", index: 3, position: "col-start-1 row-start-2" },
@@ -103,8 +105,8 @@ function CustomValue({ value }: { value: string | number }) {
 
 function length(value: unknown) {
   if (typeof value === "number" || value === "0") return { amount: String(value), unit: "px" };
-  const match = typeof value === "string" && value.match(/^(-?(?:\d+\.?\d*|\.\d+))(px|%|rem|em|vw|vh)$/i);
-  return match ? { amount: String(Number(match[1])), unit: match[2].toLowerCase() } : undefined;
+  const match = typeof value === "string" && value.match(lengthPattern);
+  return match && match[2] ? { amount: String(Number(match[1])), unit: match[2].toLowerCase() } : undefined;
 }
 
 function LengthField({ label, value, onChange, signed, stacked, placeholder = "Default" }: {
@@ -120,6 +122,60 @@ function LengthField({ label, value, onChange, signed, stacked, placeholder = "D
       setUnit(event.target.value);
       if (parsed) onChange(parsed.amount + event.target.value);
     }}>{units.map((item) => <option key={item}>{item}</option>)}</select>
+  </div>;
+}
+
+function GapField({ id, value, onChange }: {
+  id: string; value: string | number | undefined; onChange: (value: string) => void;
+}) {
+  const match = typeof value === "string" ? value.trim().match(lengthPattern) : null;
+  const pixelValue = typeof value === "number" || value === "0" ? String(value) : undefined;
+  const amount = match?.[2] ? match[1] : pixelValue;
+  const [preferredUnit, setPreferredUnit] = useState("px");
+  const unit = match?.[2]?.toLowerCase() ?? (pixelValue === undefined ? preferredUnit : "px");
+  const [draft, setDraft] = useState<{ source: typeof value; text: string; invalid: boolean } | null>(null);
+  const activeDraft = draft?.source === value ? draft : null;
+  const custom = amount === undefined && value !== undefined && value !== "normal";
+  const errorId = `${id}-error`;
+
+  return <div className="min-w-0 space-y-1">
+    <div className="grid grid-cols-[minmax(0,1fr)_3.25rem] rounded-lg border border-input bg-zinc-50 focus-within:border-ring">
+      <Input id={id} aria-label="Gap amount" aria-invalid={activeDraft?.invalid || undefined}
+        aria-describedby={activeDraft?.invalid ? errorId : undefined}
+        className="rounded-r-none border-0 text-xs md:text-xs"
+        placeholder={custom ? "Custom" : "Automatic"} spellCheck={false}
+        value={activeDraft?.text ?? amount ?? ""} onBlur={() => setDraft(null)}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") setDraft(null);
+          if (event.key === "Enter" && !activeDraft?.invalid) event.currentTarget.blur();
+        }}
+        onChange={(event) => {
+          const text = event.target.value;
+          const input = text.trim().match(lengthPattern);
+          const number = Number(input?.[1]);
+          if (!input || !Number.isFinite(number) || number < 0) {
+            setDraft({ source: value, text, invalid: true });
+            return;
+          }
+          const nextAmount = input[1].replace(/\.$/, "");
+          const nextUnit = input[2]?.toLowerCase() ?? unit;
+          const next = nextAmount + nextUnit;
+          const source = nextAmount === amount && nextUnit === unit ? value : next;
+          setDraft(input[2] ? null : { source, text, invalid: false });
+          if (source !== value) onChange(next);
+        }} />
+      <select aria-label="Gap amount unit"
+        className="min-w-0 rounded-r-lg border-l border-input bg-transparent px-1.5 text-xs focus-visible:outline-ring"
+        value={unit} onChange={(event) => {
+          setDraft(null);
+          setPreferredUnit(event.target.value);
+          if (amount !== undefined) onChange(amount + event.target.value);
+        }}>{units.map((item) => <option key={item}>{item}</option>)}</select>
+    </div>
+    {activeDraft?.invalid && <p id={errorId} className="text-xs text-destructive">
+      Enter a nonnegative amount, optionally with px, %, rem, em, vw, or vh.
+    </p>}
+    {custom && <CustomValue value={value} />}
   </div>;
 }
 
@@ -210,7 +266,6 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
   const id = useId();
   const style = resolveStyles(node, breakpoint);
   const gap = resolveStyleProperty(node, breakpoint, "gap").current;
-  const defaultGap = gap.source === "default";
   const display = style.display ?? "block";
   const container = isContainer(node.type);
   const arrangeable = container && node.metadata?.appearance !== "preset-question";
@@ -294,18 +349,11 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
       <InspectorNumber label="Column count" value={count} placeholder={style.gridTemplateColumns ? "Custom" : "Automatic"} onChange={setCount} count />
       {!count && style.gridTemplateColumns && style.gridTemplateColumns !== "none" && <CustomValue value={style.gridTemplateColumns} />}
     </>)}
-    {(flex || grid) && field(["gap"], "Gap", <>
+    {(flex || grid) && field(["gap"], "Gap",
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1">
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
-        <LengthField label="Gap amount" value={defaultGap ? undefined : gap.value}
-          placeholder={defaultGap || gap.value === "normal" ? "Automatic" : "Custom"}
-          onChange={(gap) => onChange({ gap })} />
-      </div>
-      {defaultGap && gap.value !== undefined && <small className="block text-[11px] text-zinc-500">
-        Default gap · {gap.value}
-      </small>}
-      {!defaultGap && gap.value !== undefined && gap.value !== "normal" && !length(gap.value) && <CustomValue value={gap.value} />}
-    </>)}
+        <GapField id={id + "gap-amount"} value={gap.value} onChange={(gap) => onChange({ gap })} />
+      </div>, id + "gap-amount")}
     {(flex || grid) && <>
       {alignment("alignItems", flex && direction.startsWith("column"))}
       {alignment("justifyContent", grid || direction.startsWith("row"))}

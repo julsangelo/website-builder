@@ -148,10 +148,11 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
       await expect(center).toHaveAttribute("aria-pressed", "true");
     }
     const gap = field(page, "Gap amount");
-    await expect(panel.getByText("Default gap · 0.75rem")).toBeVisible();
+    await expect(gap).toHaveValue("0.75");
     await expect(preview(page, card.id)).toHaveCSS("gap", "12px");
-    await expect(panel.getByRole("combobox", { name: "Gap amount unit" })).toHaveValue("px");
-    await gap.pressSequentially("16");
+    await expect(panel.getByRole("combobox", { name: "Gap amount unit" })).toHaveValue("rem");
+    await gap.press("ControlOrMeta+A");
+    await gap.pressSequentially("16px");
     await gap.press("Tab");
     const padding = field(page, "Padding all sides");
     await padding.scrollIntoViewIfNeeded();
@@ -200,6 +201,101 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     expect(saved[first.id]).toEqual(original[first.id]);
     expect(saved[second.id]).toEqual(original[second.id]);
     expect(saved[card.id].base.width).toBe(original[card.id].base.width);
+  });
+}
+
+for (const width of [297, 240]) {
+  test(`Gap accepts explicit units and preserves history at ${width}px`, async ({ page }) => {
+    const { studio } = fixture([]);
+    const card = createBlock("gap-card", "box");
+    card.metadata = { label: "Gap card" };
+    card.styles.base = { display: "flex", gap: "0.75rem" };
+    const first = createBlock("gap-first", "button", { buttonLabel: "First" });
+    const second = createBlock("gap-second", "button", { buttonLabel: "Second" });
+    card.childIds = [first.id, second.id];
+    first.parentId = second.parentId = card.id;
+    studio.rootIds = [card.id];
+    Object.assign(studio.nodes, { [card.id]: card, [first.id]: first, [second.id]: second });
+    await openEditor(page, [studio]);
+
+    const panel = page.locator("#inspector");
+    const divider = panel.locator('xpath=preceding-sibling::*[@role="separator"][1]');
+    const panelWidth = () => panel.evaluate((element) => element.clientWidth);
+    if (width === 240) {
+      await divider.press("End");
+    } else {
+      const bounds = (await divider.boundingBox())!;
+      const x = bounds.x + bounds.width / 2;
+      const y = bounds.y + bounds.height / 2;
+      const delta = (await panelWidth()) - width;
+      if (delta) {
+        await page.mouse.move(x, y);
+        await page.mouse.down();
+        await page.mouse.move(x + delta, y);
+        await page.mouse.up();
+      }
+    }
+    await expect.poll(panelWidth).toBe(width);
+
+    const selectCard = () => button(row(page, card.id), "Gap card").press("Enter");
+    await selectCard();
+    const gap = field(page, "Gap amount");
+    const unit = panel.getByRole("combobox", { name: "Gap amount unit" });
+    const frame = preview(page, card.id);
+    const undo = button(page, "Undo");
+    const expectGap = async (amount: string, suffix: string, pixels: number) => {
+      await expect(gap).toHaveValue(amount);
+      await expect(unit).toHaveValue(suffix);
+      await expect(frame).toHaveCSS("column-gap", `${pixels}px`);
+      await expect.poll(() => frame.evaluate((element) => {
+        const [a, b] = [...element.querySelectorAll(":scope > [data-node-id]")].map((child) => child.getBoundingClientRect());
+        const scale = element.getBoundingClientRect().width / (element as HTMLElement).offsetWidth;
+        return Math.round((b.left - a.right) / scale);
+      })).toBe(pixels);
+    };
+    await expectGap("0.75", "rem", 12);
+    await expect(undo).toBeDisabled();
+
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    await page.evaluate(() => navigator.clipboard.writeText("16px"));
+    await gap.press("ControlOrMeta+A");
+    await gap.press("ControlOrMeta+V");
+    await expectGap("16", "px", 16);
+    await undo.press("Enter");
+    await expectGap("0.75", "rem", 12);
+    await expect(undo).toBeDisabled();
+
+    await gap.press("ControlOrMeta+A");
+    await gap.pressSequentially("16px");
+    await expectGap("16", "px", 16);
+    await gap.press("Tab");
+    await expect(unit).toBeFocused();
+    expect(await unit.evaluate((element) => element.matches(":focus-visible"))).toBe(true);
+    await undo.press("Enter");
+    await expectGap("0.75", "rem", 12);
+    await expect(undo).toBeDisabled();
+
+    await gap.press("ControlOrMeta+A");
+    await gap.pressSequentially("1.5");
+    await expectGap("1.5", "rem", 24);
+    await gap.fill("16pt");
+    await expect(gap).toHaveAttribute("aria-invalid", "true");
+    await expect(gap).toHaveAccessibleDescription(/Enter a nonnegative amount/);
+    await expect(frame).toHaveCSS("column-gap", "24px");
+    await gap.press("Enter");
+    await expect(gap).toBeFocused();
+    await gap.press("Escape");
+    await expect(gap).not.toHaveAttribute("aria-invalid");
+    await expectGap("1.5", "rem", 24);
+    await gap.press("Enter");
+    await expect(gap).not.toBeFocused();
+    const scroll = stylePanel(page).locator('[data-slot="scroll-area-viewport"]');
+    await expect.poll(() => scroll.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+
+    expect((await stored(page)).document.pages[0].nodes[card.id].styles.base.gap).toBe("1.5rem");
+    await page.reload();
+    await selectCard();
+    await expectGap("1.5", "rem", 24);
   });
 }
 
@@ -591,7 +687,7 @@ for (const device of [{ name: "Tablet", width: 820, height: 1024 }, { name: "Mob
       await expect(button(inspector, "Layout")).toBeVisible();
       await expect(button(inspector, "Appearance")).toBeVisible();
       await expect(inspector.getByRole("tab", { name: "Settings" })).toBeDisabled();
-      await field(page, "Gap amount").fill("24");
+      await field(page, "Gap amount").fill("24px");
       await button(inspector, "Close").tap();
       await expect(preview(page, inserted)).toHaveCSS("gap", "24px");
       await expect(inspectorTrigger).toBeFocused();
@@ -1055,7 +1151,7 @@ test("keyboard arrangement and alignment diagrams match the two-button preview a
   await expect(frame).toHaveCSS("gap", "16px");
   await expect.poll(geometry).toMatchObject({ sameTop: true, centered: true, columnGap: 16 });
   await gap.fill("-1");
-  await expect(gap).toHaveAccessibleDescription("Enter zero or a positive number.");
+  await expect(gap).toHaveAccessibleDescription(/Enter a nonnegative amount/);
   await expect(frame).toHaveCSS("gap", "16px");
   await gap.press("Escape");
 
