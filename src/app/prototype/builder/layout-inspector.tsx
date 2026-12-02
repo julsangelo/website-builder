@@ -2,12 +2,22 @@ import { useId, useState, type ReactNode } from "react";
 import { Link2, Unlink2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { isContainer, resolveStyles, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
+import { isContainer, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
 const units = ["px", "%", "rem", "em", "vw", "vh"];
-const sides = ["Top", "Right", "Bottom", "Left"];
+const sides = [
+  { name: "Top", index: 0, position: "col-start-1 col-end-4 row-start-1 mx-auto w-full max-w-28" },
+  { name: "Left", index: 3, position: "col-start-1 row-start-2" },
+  { name: "Right", index: 1, position: "col-start-3 row-start-2" },
+  { name: "Bottom", index: 2, position: "col-start-1 col-end-4 row-start-3 mx-auto w-full max-w-28" },
+] as const;
+const sizingModes = [
+  { value: "fit-content", label: "Fit content", hint: "Size the box around its content" },
+  { value: "100%", label: "Fill available space", hint: "Match the available size in the parent" },
+  { value: "fixed", label: "Fixed size", hint: "Set an amount and unit" },
+] as const;
 const arrange = [
   { value: "row", label: "Row", hint: "Place children side by side" },
   { value: "column", label: "Column", hint: "Stack children from top to bottom" },
@@ -72,6 +82,21 @@ function GapDiagram({ vertical }: { vertical: boolean }) {
   </span>;
 }
 
+function SizeDiagram({ axis, mode }: { axis: "width" | "height"; mode: typeof sizingModes[number]["value"] }) {
+  const vertical = axis === "height";
+  const extent = mode === "100%" ? "100%" : mode === "fixed" ? "72%" : "46%";
+  return <span aria-hidden="true" data-size-diagram={mode}
+    className="flex h-9 w-full max-w-14 items-center justify-center rounded border border-dashed border-zinc-400 p-0.5">
+    <span className="relative flex items-center justify-center rounded-sm border border-current bg-orange-100 text-orange-700"
+      style={{ width: vertical ? "56%" : extent, height: vertical ? extent : "56%" }}>
+      <span className="h-1.5 w-2 rounded-xs bg-current" />
+      {mode === "fixed" && <span className={vertical
+        ? "absolute inset-y-0 -right-1.5 w-1 border-y border-r border-current"
+        : "absolute inset-x-0 -bottom-1.5 h-1 border-x border-b border-current"} />}
+    </span>
+  </span>;
+}
+
 function CustomValue({ value }: { value: string | number }) {
   return <small className="block text-[11px] wrap-anywhere text-zinc-600">Custom · {value}</small>;
 }
@@ -79,16 +104,16 @@ function CustomValue({ value }: { value: string | number }) {
 function length(value: unknown) {
   if (typeof value === "number" || value === "0") return { amount: String(value), unit: "px" };
   const match = typeof value === "string" && value.match(/^(-?(?:\d+\.?\d*|\.\d+))(px|%|rem|em|vw|vh)$/i);
-  return match ? { amount: match[1], unit: match[2].toLowerCase() } : undefined;
+  return match ? { amount: String(Number(match[1])), unit: match[2].toLowerCase() } : undefined;
 }
 
-function LengthField({ label, value, onChange, signed, placeholder = "Default" }: {
-  label: string; value: unknown; signed?: boolean; placeholder?: string; onChange: (value: string) => void;
+function LengthField({ label, value, onChange, signed, stacked, placeholder = "Default" }: {
+  label: string; value: unknown; signed?: boolean; stacked?: boolean; placeholder?: string; onChange: (value: string) => void;
 }) {
   const parsed = length(value);
   const [preferredUnit, setUnit] = useState("px");
   const unit = parsed?.unit ?? preferredUnit;
-  return <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_4rem] gap-1">
+  return <div className={`grid min-w-0 gap-1 ${stacked ? "" : "grid-cols-[minmax(0,1fr)_3.25rem]"}`}>
     <InspectorNumber label={label} signed={signed} value={parsed?.amount ?? ""} placeholder={placeholder}
       onChange={(amount) => onChange(amount + unit)} />
     <select aria-label={label + " unit"} className={selectClass} value={unit} onChange={(event) => {
@@ -98,6 +123,16 @@ function LengthField({ label, value, onChange, signed, placeholder = "Default" }
   </div>;
 }
 
+function SpacingDiagram({ outer }: { outer?: boolean }) {
+  return <span aria-hidden="true" className={`grid size-8 place-items-center rounded border p-1 ${outer
+    ? "border-dashed border-orange-500 bg-orange-100" : "border-zinc-500 bg-zinc-50"}`}>
+    <span className={`grid size-full place-items-center rounded-xs ${outer
+      ? "border border-zinc-500 bg-zinc-50" : "border border-dashed border-orange-500 bg-orange-100"}`}>
+      <span className="size-2 rounded-xs bg-zinc-500" />
+    </span>
+  </span>;
+}
+
 function Spacing({ label, value, signed, onChange }: {
   label: string; value: string | number | undefined; signed?: boolean; onChange: (value: string) => void;
 }) {
@@ -105,28 +140,58 @@ function Spacing({ label, value, signed, onChange }: {
   const simple = tokens && tokens.length <= 4 && tokens.every((token) => length(token));
   const [top, right = top, bottom = top, left = right] = simple ? tokens : [];
   const values = [top, right, bottom, left];
+  const topLength = length(top);
+  const mixed = values.some((side) => {
+    const parsed = length(side);
+    return parsed?.amount !== topLength?.amount || parsed?.unit !== topLength?.unit;
+  });
   const [unlinked, setUnlinked] = useState(false);
-  const separate = unlinked || values.some((side) => side !== top);
+  const separate = unlinked || mixed;
   const custom = value !== undefined && !simple;
+  const linkHint = useId();
   return <div className="space-y-1.5 rounded-lg border border-zinc-200 p-2">
-    <div className="flex flex-wrap items-center justify-between gap-1 text-[11px] text-zinc-600">
-      {signed ? "Outside spacing" : "Inside spacing"}
-      <Button size="sm" variant="ghost" className="h-6 gap-1 px-1 text-[11px]"
+    {custom && <CustomValue value={value} />}
+    {!custom && <>
+      {mixed && topLength && <p id={linkHint} className="text-[11px] text-zinc-600">
+        Linking applies the top value ({topLength.amount} {topLength.unit}) to all sides.
+      </p>}
+      <Button size="sm" variant="ghost" className="ml-auto flex h-6 gap-1 px-1 text-[11px]"
         aria-label={(separate ? "Link " : "Unlink ") + label.toLowerCase() + " sides"}
-        disabled={custom} title={custom ? "Enter a uniform value or edit the custom spacing in Advanced" : undefined}
+        aria-describedby={mixed ? linkHint : undefined}
         onClick={() => {
-          if (separate && top && values.some((side) => side !== top)) onChange(top);
+          if (mixed && top !== undefined) onChange(top);
           setUnlinked(!separate);
-        }}>{separate ? <Unlink2 /> : <Link2 />}{separate ? "Unlinked" : "Linked"}</Button>
-    </div>
-    {separate && !custom ? sides.map((side, index) => <div key={side}>
-      <span className="text-[11px] text-zinc-500">{side}</span>
-      <LengthField label={label + " " + side.toLowerCase()} signed={signed} value={values[index]} onChange={(next) => {
-        setUnlinked(true);
-        onChange(values.map((old, i) => i === index ? next : old ?? "0px").join(" "));
-      }} />
-    </div>) : <LengthField label={label + " all sides"} signed={signed} value={top} placeholder={custom ? "Custom" : "Default"} onChange={onChange} />}
+        }}>{separate ? <Link2 aria-hidden="true" /> : <Unlink2 aria-hidden="true" />}{separate ? "Link sides" : "Unlink sides"}</Button>
+    </>}
+    {separate && !custom ? <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+      <span className="col-start-2 row-start-2"><SpacingDiagram outer={signed} /></span>
+      {sides.map(({ name, index, position }) => <div key={name} className={`min-w-0 ${position}`}>
+        <span className="text-[11px] text-zinc-600">{name}</span>
+        <LengthField label={label + " " + name.toLowerCase()} signed={signed} value={values[index]}
+          stacked={index === 1 || index === 3} onChange={(next) => {
+            setUnlinked(true);
+            onChange(values.map((old, i) => i === index ? next : old ?? "0px").join(" "));
+          }} />
+      </div>)}
+    </div> : <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
+      <SpacingDiagram outer={signed} />
+      <LengthField label={label + " all sides"} signed={signed} value={top} placeholder={custom ? "Replace all" : "Default"} onChange={onChange} />
+    </div>}
   </div>;
+}
+
+function parentSupportsHeightFill(page: PageDocument, node: EditorNode, breakpoint: Breakpoint) {
+  // The root preview flows with its content. A percentage height needs a sized containing block.
+  for (let id = node.parentId; id; ) {
+    const parent = page.nodes[id];
+    const style = resolveStyles(parent, breakpoint);
+    id = parent.parentId;
+    if (style.display === "contents") continue;
+    const height = length(style.height);
+    if (!height || style.display === "inline") return false;
+    if (height.unit !== "%") return true;
+  }
+  return false;
 }
 
 function columnCount(tracks?: string | number) {
@@ -138,8 +203,8 @@ function columnCount(tracks?: string | number) {
 }
 
 type Property = keyof StyleValues;
-export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
-  breakpoint: Breakpoint; node: EditorNode; onChange: (styles: StyleValues) => void;
+export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
+  breakpoint: Breakpoint; node: EditorNode; page: PageDocument; onChange: (styles: StyleValues) => void;
   onReset: (property: Property | readonly Property[]) => void;
 }) {
   const id = useId();
@@ -190,14 +255,23 @@ export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
   }
   function size(property: "width" | "height", label: string) {
     const value = style[property];
-    const mode = value === "100%" ? "Fill" : value === "fit-content" ? "Fit content" : length(value) ? "Fixed" : undefined;
-    const presets = { Fill: "100%", "Fit content": "fit-content", Fixed: mode === "Fixed" ? value : "100px" };
+    const supportsFill = property === "width" || parentSupportsHeightFill(page, node, breakpoint);
+    // Preview images are positioned inside their frame and have no intrinsic frame size.
+    const options = sizingModes.filter((item) => item.value === "fixed"
+      || (item.value === "100%" ? supportsFill : node.type !== "image"));
+    const mode = value === "100%" || value === "fit-content" ? value : length(value) ? "fixed" : undefined;
+    const active = options.some((option) => option.value === mode) ? mode : undefined;
     return field([property], label, <>
-      <InspectorChoices label={label + " choices"} value={mode}
-        options={Object.keys(presets).map((name) => ({ value: name, label: name }))}
-        onChange={(next) => onChange({ [property]: presets[next as keyof typeof presets] })} />
-      {mode === "Fixed" && <LengthField label={label + " value"} value={value} onChange={(next) => onChange({ [property]: next })} />}
-      {!mode && <small>{value === undefined || value === "auto" ? "Automatic" : "Custom"}</small>}
+      <InspectorChoices label={label + " choices"} value={active} diagramColumns={3}
+        options={options.map((option) => ({ ...option, icon: <SizeDiagram axis={property} mode={option.value} /> }))}
+        onChange={(next) => onChange({ [property]: next === "fixed" ? active === "fixed" ? value : "100px" : next })} />
+      {active === "fixed" && <LengthField label={label + " value"} value={value} onChange={(next) => {
+        // The saved spelling "100%" identifies the Fill preset.
+        onChange({ [property]: next === "100%" ? "100.0%" : next });
+      }} />}
+      {!active && (value === undefined || value === "auto"
+        ? <small className="block text-[11px] text-zinc-500">Automatic</small>
+        : <CustomValue value={value} />)}
     </>);
   }
   const setCount = (next: string) => onChange({ gridTemplateColumns: `repeat(${next}, minmax(0, 1fr))` });
@@ -230,10 +304,10 @@ export function LayoutInspector({ breakpoint, node, onChange, onReset }: {
       {alignment("alignItems", flex && direction.startsWith("column"))}
       {alignment("justifyContent", grid || direction.startsWith("row"))}
     </>}
-    {visible && <>
-      {size("width", "Width")}{size("height", "Height")}
-      {field(["padding"], "Padding", <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />)}
-      {field(["margin"], "Margin", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
+    {visible && display !== "contents" && <>
+      {display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
+      {field(["padding"], "Inner spacing (padding)", <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />)}
+      {field(["margin"], "Outer spacing (margin)", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
     </>}
     <AdvancedControls>
       {container && select("display", "Display", "block", arrangeable ? ["block", "flex", "inline-flex", "grid", "inline-grid", "none"] : ["block", "none"])}

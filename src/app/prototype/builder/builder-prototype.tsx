@@ -1713,7 +1713,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
               <Fragment key={breakpoint}>
                 {textFirst && text}
                 {node.type === "image" && appearance}
-                {node.type !== "text" && <LayoutInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />}
+                {page && node.type !== "text" && <LayoutInspector breakpoint={breakpoint} node={node} page={page} onChange={changeStyle} onReset={resetStyle} />}
                 {!textFirst && text}
                 {node.type !== "image" && appearance}
               </Fragment>

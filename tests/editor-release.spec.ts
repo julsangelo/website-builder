@@ -915,11 +915,108 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   await field(page, "Padding left").fill("2");
   await expect(frame).toHaveCSS("padding-left", "32px");
   await expect(frame).toHaveCSS("padding-top", "8px");
-  await choice("Width choices", "Fill").click();
+  await choice("Width choices", "Fill available space").click();
   await expect.poll(() => frame.evaluate((el) => (el as HTMLElement).style.width)).toBe("100%");
-  await choice("Width choices", "Fixed").click();
+  await choice("Width choices", "Fixed size").click();
   await field(page, "Width value").fill("360");
   await expect(frame).toHaveCSS("width", "360px");
   await choice("Width choices", "Fit content").click();
   await expect.poll(() => frame.evaluate((el) => (el as HTMLElement).style.width)).toBe("fit-content");
+});
+
+test("sizes a button inside a card and preserves spacing through undo and reload", async ({ page }) => {
+  const { studio } = fixture([]);
+  const card = createBlock("sizing-card", "box", {});
+  card.metadata = { label: "Sizing card", appearance: "preset-card" };
+  card.styles.base = { width: "480px", display: "block" };
+  const child = createBlock("sizing-button", "button", { buttonLabel: "Continue" });
+  child.parentId = card.id;
+  card.childIds = [child.id];
+  studio.rootIds = [card.id];
+  studio.nodes = { [card.id]: card, [child.id]: child };
+  await openEditor(page, [studio]);
+
+  const cardFrame = preview(page, card.id);
+  const childFrame = preview(page, child.id);
+  const layout = stylePanel(page).getByRole("button", { name: "Layout", exact: true }).locator("xpath=ancestor::section[1]");
+  const choice = (axis: string, name: string) => button(layout.getByRole("group", { name: axis + " choices", exact: true }), name);
+  const selectCard = () => button(row(page, card.id), "Sizing card").click();
+  const selectChild = () => childFrame.press("Enter");
+
+  await selectCard();
+  await expect(layout.getByRole("group", { name: "Inner spacing (padding)", exact: true })).toBeVisible();
+  await field(page, "Padding all sides").fill("16");
+  await expect(cardFrame).toHaveCSS("padding", "16px");
+
+  await selectChild();
+  const fit = choice("Width", "Fit content");
+  const fill = choice("Width", "Fill available space");
+  const fixed = choice("Width", "Fixed size");
+  for (const mode of [fit, fill, fixed]) await expect(mode.locator("[data-size-diagram]")).toBeVisible();
+  await expect(choice("Height", "Fill available space")).toHaveCount(0);
+  await fit.press("Enter");
+  await expect(fit).toHaveAttribute("aria-pressed", "true");
+  const fitted = await childFrame.evaluate((element) => (element as HTMLElement).offsetWidth);
+  expect(fitted).toBeGreaterThan(0);
+  expect(fitted).toBeLessThan(446);
+  await fill.click();
+  await expect(childFrame).toHaveCSS("width", "446px");
+  await fixed.click();
+  await field(page, "Width value").fill("180");
+  await expect(childFrame).toHaveCSS("width", "180px");
+  await field(page, "Width value").fill("-10");
+  await expect(field(page, "Width value")).toHaveAttribute("aria-invalid", "true");
+  await expect(childFrame).toHaveCSS("width", "180px");
+  await field(page, "Width value").press("Escape");
+  const unit = layout.getByRole("combobox", { name: "Width value unit" });
+  await unit.selectOption("%");
+  await field(page, "Width value").fill("100");
+  await expect(childFrame).toHaveCSS("width", "446px");
+  await expect(fixed).toHaveAttribute("aria-pressed", "true");
+
+  await selectCard();
+  await button(layout, "Unlink padding sides").click();
+  await field(page, "Padding bottom").fill("24");
+  const expectPadding = async (bottom: string) => {
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const amount = side === "bottom" ? bottom : "16";
+      await expect(field(page, "Padding " + side)).toHaveValue(amount);
+      await expect(cardFrame).toHaveCSS("padding-" + side, amount + "px");
+    }
+  };
+  await expectPadding("24");
+  const link = button(layout, "Link padding sides");
+  const hint = "Linking applies the top value (16 px) to all sides.";
+  await expect(layout.getByText(hint, { exact: true })).toBeVisible();
+  await expect(link).toHaveAccessibleDescription(hint);
+  await link.press("Enter");
+  await expect(field(page, "Padding all sides")).toHaveValue("16");
+  await expect(cardFrame).toHaveCSS("padding", "16px");
+  await button(page, "Undo").click();
+  await expectPadding("24");
+
+  await choice("Height", "Fixed size").click();
+  await field(page, "Height value").fill("320");
+  await selectChild();
+  await choice("Height", "Fill available space").click();
+  await expect(childFrame).toHaveCSS("height", "278px");
+
+  const customWidth = "calc(100% - 40px)";
+  await openAdvanced(page);
+  const advancedWidth = layout.locator("details").getByRole("textbox", { name: "Width", exact: true });
+  await advancedWidth.fill(customWidth);
+  await expect(childFrame).toHaveCSS("width", "406px");
+  await expect(layout.getByText("Custom · " + customWidth, { exact: true })).toBeVisible();
+  await expect(layout.getByRole("group", { name: "Outer spacing (margin)", exact: true })).toBeVisible();
+  await field(page, "Margin all sides").fill("-8");
+  await expect(childFrame).toHaveCSS("margin", "-8px");
+  expect((await stored(page)).document.pages[0].nodes[child.id].styles.base).toMatchObject({ width: customWidth, margin: "-8px" });
+
+  await page.reload();
+  await selectChild();
+  await expect(childFrame).toHaveCSS("width", "406px");
+  await expect(childFrame).toHaveCSS("margin", "-8px");
+  await expect(field(page, "Margin all sides")).toHaveValue("-8");
+  await openAdvanced(page);
+  await expect(advancedWidth).toHaveValue(customWidth);
 });
