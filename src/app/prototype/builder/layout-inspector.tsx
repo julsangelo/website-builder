@@ -2,7 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 import { Link2, Unlink2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { isContainer, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
+import { isContainer, resolveStyleProperty, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
@@ -209,6 +209,8 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
 }) {
   const id = useId();
   const style = resolveStyles(node, breakpoint);
+  const gap = resolveStyleProperty(node, breakpoint, "gap").current;
+  const defaultGap = gap.source === "default";
   const display = style.display ?? "block";
   const container = isContainer(node.type);
   const arrangeable = container && node.metadata?.appearance !== "preset-question";
@@ -295,10 +297,14 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
     {(flex || grid) && field(["gap"], "Gap", <>
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1">
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
-        <LengthField label="Gap amount" value={style.gap} placeholder={style.gap && style.gap !== "normal" ? "Custom" : "Automatic"}
+        <LengthField label="Gap amount" value={defaultGap ? undefined : gap.value}
+          placeholder={defaultGap || gap.value === "normal" ? "Automatic" : "Custom"}
           onChange={(gap) => onChange({ gap })} />
       </div>
-      {style.gap !== undefined && style.gap !== "normal" && !length(style.gap) && <CustomValue value={style.gap} />}
+      {defaultGap && gap.value !== undefined && <small className="block text-[11px] text-zinc-500">
+        Default gap · {gap.value}
+      </small>}
+      {!defaultGap && gap.value !== undefined && gap.value !== "normal" && !length(gap.value) && <CustomValue value={gap.value} />}
     </>)}
     {(flex || grid) && <>
       {alignment("alignItems", flex && direction.startsWith("column"))}

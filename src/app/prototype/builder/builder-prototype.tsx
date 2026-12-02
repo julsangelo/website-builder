@@ -1274,23 +1274,24 @@ function CanvasToolbar({
         {viewportButtons.map(({ kind, label, icon: ViewportIcon }) => {
           const active = viewport.kind === kind;
           return (
-            <Button
-              aria-label={label}
-              aria-pressed={active}
-              className={
-                "size-7 " +
-                (active
-                  ? "bg-orange-100 text-orange-600 hover:bg-orange-100 hover:text-orange-600"
-                  : "text-zinc-500 hover:text-zinc-900")
-              }
-              key={kind}
-              onClick={() => choosePreset(kind)}
-              size="icon-sm"
-              type="button"
-              variant="ghost"
-            >
-              <ViewportIcon className="size-3.5" />
-            </Button>
+            <Tooltip key={kind}>
+              <TooltipTrigger
+                aria-label={label}
+                aria-pressed={active}
+                className={
+                  "size-7 " +
+                  (active
+                    ? "bg-orange-100 text-orange-600 hover:bg-orange-100 hover:text-orange-600"
+                    : "text-zinc-500 hover:text-zinc-900")
+                }
+                onClick={() => choosePreset(kind)}
+                render={<Button size="icon-sm" variant="ghost" />}
+                type="button"
+              >
+                <ViewportIcon aria-hidden="true" className="size-3.5" />
+              </TooltipTrigger>
+              <TooltipContent side="bottom">{label}</TooltipContent>
+            </Tooltip>
           );
         })}
         <Separator className="mx-1 h-4" orientation="vertical" />

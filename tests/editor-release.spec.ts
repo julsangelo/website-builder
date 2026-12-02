@@ -62,6 +62,268 @@ async function dragOver(page: Page, source: Locator, target: Locator, targetFrac
 
 const viewports = ["Desktop", "Tablet", "Mobile"] as const;
 
+for (const inspector of ["default", "minimum", "compact"] as const) {
+  test(`Style walkthrough works in the ${inspector} inspector`, async ({ page }) => {
+    const compact = inspector === "compact";
+    if (compact) await page.setViewportSize({ width: 320, height: 700 });
+    const { studio } = fixture([]);
+    const card = createBlock("walkthrough-card", "box");
+    card.content = {};
+    card.metadata = { label: "Walkthrough card", appearance: "preset-card" };
+    card.styles.base = { display: "flex", flexDirection: "column", width: "clamp(220px, 90%, 480px)", padding: "0px" };
+    const first = createBlock("first-action", "button", { buttonLabel: "First action" });
+    const second = createBlock("second-action", "button", { buttonLabel: "Second action" });
+    const wrapper = createBlock("heading-container", "box");
+    const heading = createBlock("walkthrough-heading", "heading", { title: "Nested heading", headingLevel: "h2" });
+    const headingName = "Nested heading for the layout walkthrough";
+    heading.metadata = { label: headingName };
+    heading.styles = { base: { fontSize: "24px", fontFamily: "Georgia, serif" }, tablet: { fontSize: "20px" } };
+    card.childIds = [first.id, second.id];
+    first.parentId = second.parentId = card.id;
+    wrapper.childIds = [heading.id];
+    heading.parentId = wrapper.id;
+    studio.rootIds = [card.id, wrapper.id];
+    for (const node of [card, first, second, wrapper, heading]) studio.nodes[node.id] = node;
+    await openEditor(page, [studio]);
+
+    const panel = stylePanel(page);
+    const scroll = panel.locator('[data-slot="scroll-area-viewport"]');
+    const compactInspector = page.getByRole("dialog", { name: "Inspector" });
+    const openInspector = async () => {
+      if (compact) await button(page, "Open Inspector").press("Enter");
+    };
+    const closeInspector = async () => {
+      if (compact) await button(compactInspector, "Close").press("Enter");
+    };
+    const selectLayer = async (id: string, name: string) => {
+      if (compact) await button(page, "Open Layers").press("Enter");
+      const layer = button(row(page, id), name);
+      await layer.press("Enter");
+      await expect(layer).toHaveAttribute("aria-current", "true");
+      if (compact) await button(page.getByRole("dialog", { name: "Layers" }), "Close").press("Enter");
+    };
+    const device = (name: typeof viewports[number]) => button(page, name + " viewport");
+    const switchDevice = async (name: typeof viewports[number]) => {
+      await device(name).press("Enter");
+      await expect(device(name)).toHaveAttribute("aria-pressed", "true");
+    };
+    const expectNoOverflow = async () => {
+      await expect.poll(() => scroll.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    };
+    const styles = async () => Object.fromEntries(Object.entries((await stored(page)).document.pages[0].nodes)
+      .map(([id, node]) => [id, node.styles]));
+    const original = await styles();
+    const nameLine = (name: string) => panel.getByTitle(name).locator("..");
+    if (inspector === "minimum") {
+      await page.locator("#inspector").locator('xpath=preceding-sibling::*[@role="separator"][1]').press("End");
+      await expect.poll(() => panel.evaluate((el) => el.clientWidth)).toBe(240);
+    } else if (!compact) {
+      await expect.poll(() => panel.evaluate((el) => el.clientWidth)).toBeGreaterThan(240);
+    }
+
+    await preview(page, first.id).locator(":scope > span").click();
+    await expect(preview(page, first.id)).toHaveAttribute("aria-pressed", "true");
+    await selectLayer(card.id, "Walkthrough card");
+    await openInspector();
+    await expect(nameLine("Walkthrough card")).toHaveText("Walkthrough card · Desktop");
+    const layout = button(panel, "Layout");
+    const appearance = button(panel, "Appearance");
+    const appearanceTop = (await appearance.boundingBox())!.y;
+    await layout.press("Enter");
+    await expect(layout).toHaveAttribute("aria-expanded", "false");
+    await expect(layout).toBeFocused();
+    await expect(layout).toHaveCSS("outline-width", "2px");
+    expect((await appearance.boundingBox())!.y).toBeLessThan(appearanceTop);
+    await page.keyboard.press("Tab");
+    await expect(appearance).toBeFocused();
+    await expect(appearance).toBeInViewport();
+    await layout.press("Enter");
+    const arrangement = panel.getByRole("group", { name: "Arrangement", exact: true });
+    await expect(button(arrangement, "Column")).toHaveAttribute("aria-pressed", "true");
+    await button(arrangement, "Row").press("Space");
+    await expect(button(arrangement, "Row")).toHaveAttribute("aria-pressed", "true");
+    for (const label of ["Distribute horizontally choices", "Align vertically choices"]) {
+      const center = button(panel.getByRole("group", { name: label }), "Center");
+      await center.press("Enter");
+      await expect(center).toHaveAttribute("aria-pressed", "true");
+    }
+    const gap = field(page, "Gap amount");
+    await expect(panel.getByText("Default gap · 0.75rem")).toBeVisible();
+    await expect(preview(page, card.id)).toHaveCSS("gap", "12px");
+    await expect(panel.getByRole("combobox", { name: "Gap amount unit" })).toHaveValue("px");
+    await gap.pressSequentially("16");
+    await gap.press("Tab");
+    const padding = field(page, "Padding all sides");
+    await padding.scrollIntoViewIfNeeded();
+    expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await padding.fill("24");
+    await padding.press("Enter");
+    await expectNoOverflow();
+    await closeInspector();
+
+    const cardPreview = preview(page, card.id);
+    for (const name of viewports) {
+      await switchDevice(name);
+      await expect(cardPreview).toHaveCSS("flex-direction", "row");
+      await expect(cardPreview).toHaveCSS("justify-content", "center");
+      await expect(cardPreview).toHaveCSS("align-items", "center");
+      await expect(cardPreview).toHaveCSS("gap", "16px");
+      await expect(cardPreview).toHaveCSS("padding", "24px");
+    }
+    await preview(page, heading.id).getByText("Nested heading", { exact: true }).click();
+    expect((await styles())[heading.id]).toEqual(original[heading.id]);
+    await openInspector();
+    await expect(nameLine(headingName)).toHaveText(headingName + " · Mobile");
+    const size = panel.getByRole("group", { name: "Size", exact: true });
+    const amount = size.getByRole("textbox", { name: "Size", exact: true });
+    const mobileReset = restoreStyle(panel, "Size");
+    await expect(size.getByText("From Tablet")).toBeVisible();
+    await expect(amount).toHaveValue("20");
+    await amount.fill("1");
+    await amount.press("6");
+    await expect(size.getByText("Changed on Mobile")).toBeVisible();
+    const headingPreview = preview(page, heading.id).locator("h2");
+    await expect(headingPreview).toHaveCSS("font-size", "16px");
+    await expect(mobileReset).toHaveAccessibleName("Restore Tablet size · 20 px");
+    await amount.press("Shift+Tab");
+    await expect(mobileReset).toBeFocused();
+    await expect(page.getByRole("tooltip", { name: "Restore Tablet size · 20 px" })).toBeVisible();
+    await page.keyboard.press("Enter");
+    await expect(size).toBeFocused();
+    await expect(size).toHaveCSS("outline-width", "2px");
+    await expect(size.getByText("From Tablet")).toBeVisible();
+    await expectNoOverflow();
+    await closeInspector();
+    await expect(headingPreview).toHaveCSS("font-size", "20px");
+    const saved = await styles();
+    expect(saved[heading.id]).toEqual({ ...original[heading.id], mobile: {} });
+    expect(saved[first.id]).toEqual(original[first.id]);
+    expect(saved[second.id]).toEqual(original[second.id]);
+    expect(saved[card.id].base.width).toBe(original[card.id].base.width);
+  });
+}
+
+test("canvas breakpoint icons identify their device on hover and keyboard focus", async ({ page }) => {
+  const { studio } = fixture();
+  await openEditor(page, [studio]);
+  const tablet = button(page, "Tablet viewport");
+  await tablet.hover();
+  await expect(page.getByRole("tooltip", { name: "Tablet viewport" })).toBeVisible();
+  await tablet.press("Tab");
+  const mobile = button(page, "Mobile viewport");
+  await expect(mobile).toBeFocused();
+  await expect(page.getByRole("tooltip", { name: "Mobile viewport" })).toBeVisible();
+  await page.keyboard.press("Enter");
+  await expect(mobile).toHaveAttribute("aria-pressed", "true");
+});
+
+test("a saved Style page preserves custom values and records one undo step per gesture", async ({ page }) => {
+  const { studio } = fixture(["hero"]);
+  const card = createBlock("saved-card", "box");
+  card.metadata = { label: "Saved card", appearance: "preset-card" };
+  const initialImage = 'url("/prototype/forma-project-1.png")';
+  const changedImage = 'url("/prototype/forma-project-2.png")';
+  card.styles = {
+    base: {
+      width: "clamp(220px, 90%, 480px)",
+      margin: "-8px",
+      boxShadow: "0 4px 12px rgb(0 0 0 / 30%)",
+      opacity: "85%",
+      backgroundImage: initialImage,
+      gap: "0.5rem",
+    },
+    tablet: { opacity: "70%", padding: "12px 16px 20px 24px", gap: "1rem" },
+    mobile: { opacity: "60%", padding: "8px 12px 16px 20px" },
+  };
+  studio.rootIds.unshift(card.id);
+  studio.nodes[card.id] = card;
+  await openEditor(page, [studio]);
+  const cardPreview = preview(page, card.id);
+  const panel = stylePanel(page);
+  const selectCard = () => button(row(page, card.id), "Saved card").click();
+  const opacity = field(page, "Opacity percentage");
+  const slider = panel.getByRole("slider", { name: "Opacity slider" });
+  const mobile = button(page, "Mobile viewport");
+
+  for (const [name, value] of [["Desktop", "85"], ["Tablet", "70"], ["Mobile", "60"]] as const) {
+    await button(page, name + " viewport").click();
+    await preview(page, studio.rootIds[1]).press("Enter");
+    await selectCard();
+    await expect(opacity).toHaveValue(value);
+    await expect(field(page, "Gap amount")).toHaveValue(name === "Desktop" ? "0.5" : "1");
+    await expect(panel.getByRole("combobox", { name: "Gap amount unit" })).toHaveValue("rem");
+  }
+  expect((await stored(page)).document.pages[0].nodes).toEqual(studio.nodes);
+  await expect(button(page, "Undo")).toBeDisabled();
+
+  const readCard = async () => (await stored(page)).document.pages[0].nodes[card.id].styles;
+  const verifyHistory = async (edit: () => Promise<void>, property: string, value: string) => {
+    const before = await readCard();
+    await edit();
+    await expect(cardPreview).toHaveCSS(property, value);
+    const after = await readCard();
+    expect(after).not.toEqual(before);
+    await button(page, "Undo").click();
+    expect(await readCard()).toEqual(before);
+    await button(page, "Redo").click();
+    expect(await readCard()).toEqual(after);
+  };
+  await verifyHistory(async () => {
+    await opacity.fill("4");
+    await opacity.press("5");
+    await opacity.press("Enter");
+  }, "opacity", "0.45");
+  await slider.scrollIntoViewIfNeeded();
+  const track = (await slider.boundingBox())!;
+  const centerY = track.y + track.height / 2;
+  const beforeDrag = await readCard();
+  await page.mouse.move(track.x + track.width * 0.45, centerY);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width * 0.72, centerY, { steps: 10 });
+  await page.mouse.up();
+  const dragged = await slider.inputValue();
+  expect(Number(dragged)).toBeGreaterThan(60);
+  await expect(slider).toHaveAttribute("aria-valuetext", dragged + "%");
+  const afterDrag = await readCard();
+  await button(page, "Undo").click();
+  expect(await readCard()).toEqual(beforeDrag);
+  await button(page, "Redo").click();
+  expect(await readCard()).toEqual(afterDrag);
+
+  const link = button(panel, "Link padding sides");
+  await expect(link).toHaveAccessibleDescription("Linking applies the top value (8 px) to all sides.");
+  await verifyHistory(() => link.press("Enter"), "padding", "8px");
+  const change = button(panel, "Change image");
+  const image = field(page, "Background image URL");
+  await change.press("Enter");
+  await expect(change).toHaveAttribute("aria-expanded", "true");
+  await expect(image).toBeFocused();
+  await image.fill("invalid");
+  await image.press("Enter");
+  await expect(image).toHaveAttribute("aria-invalid", "true");
+  await expect(cardPreview).toHaveCSS("background-image", /forma-project-1\.png/);
+  const imageCss = changedImage.replace("/prototype/", new URL("/prototype/", page.url()).href);
+  await verifyHistory(async () => {
+    await image.fill("/prototype/forma-project-2.png");
+    await image.press("Enter");
+  }, "background-image", imageCss);
+  const reset = restoreStyle(panel, "Opacity");
+  await expect(reset).toHaveAccessibleName("Restore Tablet opacity · 70%");
+  await verifyHistory(() => reset.press("Enter"), "opacity", "0.7");
+  const saved = await readCard();
+  expect(saved).toEqual({
+    ...card.styles,
+    mobile: { padding: "8px", backgroundImage: changedImage },
+  });
+  await page.reload();
+  await selectCard();
+  await mobile.click();
+  await expect(cardPreview).toHaveCSS("padding", "8px");
+  await expect(cardPreview).toHaveCSS("opacity", "0.7");
+  await expect(cardPreview).toHaveCSS("background-image", imageCss);
+  expect(await readCard()).toEqual(saved);
+});
+
 for (const viewport of viewports) {
   test.describe(`${viewport} canvas`, () => {
     test.beforeEach(async ({ page }) => {
