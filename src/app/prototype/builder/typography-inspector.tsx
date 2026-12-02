@@ -58,31 +58,39 @@ const properties = [
 ] as const;
 type TypographyProperty = typeof properties[number];
 
-const selectClass = "h-8 min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
+const selectClass = "h-8 min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring";
 const fonts = [
   ["System sans", "system-ui"], ["Arial", "Arial, sans-serif"], ["Georgia", "Georgia, serif"],
   ["Times New Roman", '"Times New Roman", serif'], ["Verdana", "Verdana, sans-serif"],
   ["Courier New", '"Courier New", monospace'],
 ].map(([label, value]) => ({ label, value }));
 
-function FontPicker({ id, value, onChange }: {
-  id: string; value?: string; onChange: (value: string) => void;
+const weights = [
+  ["100", "Thin"], ["200", "Extra light"], ["300", "Light"], ["400", "Regular"],
+  ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"], ["800", "Extra bold"], ["900", "Black"],
+] as const;
+
+function FontPicker({ id, styles, onChange }: {
+  id: string;
+  styles: Pick<StyleValues, "fontFamily" | "fontWeight" | "fontStyle">;
+  onChange: (value: string) => void;
 }) {
-  const selected = fonts.find((font) => font.value === value);
+  const family = styles.fontFamily;
+  const selected = fonts.find((font) => font.value === family) ?? (family ? { label: family, value: family } : null);
   return (
     <div className="min-w-0 space-y-1">
-      <Combobox.Root items={fonts} value={selected ?? null} onValueChange={(font) => {
+      <Combobox.Root items={fonts} value={selected} onValueChange={(font) => {
         if (font) onChange(font.value);
       }}>
         <div className="relative">
-          <Combobox.Input id={id} className={selectClass + " w-full pr-8"} placeholder="Search fonts" />
-          <Combobox.Trigger aria-label="Show fonts" className="absolute inset-y-0 right-0 grid w-8 place-items-center rounded-lg focus-visible:outline-ring">
+          <Combobox.Input id={id} className={selectClass + " w-full pr-8"} placeholder="Search fonts" title={selected?.label} />
+          <Combobox.Trigger aria-label="Show fonts" className="absolute inset-y-0 right-0 grid w-8 place-items-center rounded-lg focus-visible:outline-2 focus-visible:outline-ring">
             <ChevronDown aria-hidden="true" className="size-3.5" />
           </Combobox.Trigger>
         </div>
         <Combobox.Portal>
-          <Combobox.Positioner sideOffset={4} className="z-[75]">
-            <Combobox.Popup className="max-h-56 w-[var(--anchor-width)] overflow-auto rounded-lg border bg-white p-1 text-xs shadow-md">
+          <Combobox.Positioner align="start" sideOffset={4} className="z-[75]">
+            <Combobox.Popup className="max-h-[min(14rem,var(--available-height))] w-[var(--anchor-width)] max-w-[var(--available-width)] overflow-auto rounded-lg border bg-white p-1 text-xs shadow-md">
               <Combobox.Empty className="p-2">No matching fonts</Combobox.Empty>
               <Combobox.List>
                 {(font: typeof fonts[number]) => (
@@ -96,8 +104,10 @@ function FontPicker({ id, value, onChange }: {
           </Combobox.Positioner>
         </Combobox.Portal>
       </Combobox.Root>
-      <p className="break-words rounded border border-zinc-100 px-2 py-1 text-sm" style={{ fontFamily: value }}>
-        {value && !selected ? value : "Aa Bb Cc"}
+      <p className="wrap-anywhere rounded border border-zinc-100 px-2 py-1 text-sm" style={{
+        fontFamily: family, fontWeight: styles.fontWeight, fontStyle: styles.fontStyle,
+      }}>
+        Aa Bb Cc
       </p>
     </div>
   );
@@ -141,7 +151,7 @@ function TypographyMeasure({ label, value, onChange, lineSpacing }: {
         <Button size="icon-sm" variant="outline" className="h-8 shrink-0" aria-label={"Increase " + label.toLowerCase()}
           onClick={() => stepValue(1)}>+</Button>
       </div>
-      {cssValue && !amount && <p className="break-words text-xs text-zinc-500">{cssValue}</p>}
+      {cssValue && !amount && <p className="wrap-anywhere text-xs text-zinc-500">{cssValue}</p>}
       {lineSpacing && <p className="text-xs text-zinc-500">Space between lines. Use × for a multiple of the text size.</p>}
     </div>
   );
@@ -205,37 +215,44 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
 
   const color = styles.color;
   const alignment = styles.textAlign;
+  const weight = String(styles.fontWeight ?? "");
+  const namedWeight = weight.toLowerCase();
+  const weightOptions = weights.map(([value, label]) => [
+    (namedWeight === "normal" && value === "400") || (namedWeight === "bold" && value === "700") ? weight : value,
+    label,
+  ] as const);
   return (
     <StyleInspectorSection title="Text">
-      {field("fontFamily", "Font", <FontPicker id={fieldId("fontFamily")} value={styles.fontFamily}
+      {field("fontFamily", "Font", <FontPicker id={fieldId("fontFamily")} styles={styles}
         onChange={(value) => onChange({ fontFamily: value })} />, fieldId("fontFamily"))}
-      {select("fontWeight", "Weight", [["400", "Regular"], ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"]])}
-      {select("fontStyle", "Style", [["normal", "Normal"], ["italic", "Italic"]])}
+      {select("fontWeight", "Weight", weightOptions)}
       {field("fontSize", "Size", <TypographyMeasure label="Size" value={styles.fontSize}
         onChange={(value) => onChange({ fontSize: value })} />)}
-      {field("lineHeight", "Line spacing", <TypographyMeasure label="Line spacing" value={styles.lineHeight}
-        onChange={(value) => onChange({ lineHeight: value })} lineSpacing />)}
-      {field("textAlign", "Alignment", <>
-        <InspectorChoices label="Text alignment" options={alignmentOptions} value={alignment}
-          onChange={(value) => onChange({ textAlign: value as StyleValues["textAlign"] })} />
-        {alignment && !alignmentOptions.some(({ value }) => value === alignment) &&
-          <p className="break-words text-xs text-zinc-500">{alignment}</p>}
-      </>)}
       {field("color", "Text color", (
         <div className="flex min-w-0 items-start gap-2">
           <div className="relative size-8 shrink-0 rounded-md border border-input focus-within:ring-2 focus-within:ring-ring"
             style={{ backgroundColor: color }}>
             <input type="color" aria-label="Pick text color" title="Pick text color"
               className="absolute inset-0 size-full cursor-pointer opacity-0"
-              value={color ?? "#000000"}
+              value={color && /^#[\da-f]{6}$/i.test(color) ? color : "#000000"}
               onInput={(event) => onChange({ color: event.currentTarget.value })} />
           </div>
           <div className="min-w-0 flex-1">{raw("color", "Enter a color such as #275d38 or red.")}</div>
         </div>
       ), fieldId("color"))}
+      {field("textAlign", "Alignment", <>
+        <InspectorChoices label="Text alignment" options={alignmentOptions} value={alignment} diagramColumns={4}
+          onChange={(value) => onChange({ textAlign: value as StyleValues["textAlign"] })} />
+        {alignment && !alignmentOptions.some(({ value }) => value === alignment) &&
+          <p className="wrap-anywhere text-xs text-zinc-500">{alignment}</p>}
+      </>)}
+      {field("lineHeight", "Line spacing", <TypographyMeasure label="Line spacing" value={styles.lineHeight}
+        onChange={(value) => onChange({ lineHeight: value })} lineSpacing />)}
       <AdvancedControls>
         {field("letterSpacing", "Letter spacing", raw("letterSpacing", "Enter a length such as -0.02em or 1px."),
           fieldId("letterSpacing"))}
+        {advancedFields.map(([property, label, options]) => select(property, label, options))}
+        {select("fontStyle", "Style", [["normal", "Normal"], ["italic", "Italic"]])}
         {([
           ["fontFamily", "Custom font family", 'Enter a font family or stack such as Georgia, serif.'],
           ["fontWeight", "Custom weight", "Enter a weight from 1 to 1000, or use a name such as bold."],
@@ -250,7 +267,6 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
             {raw(property, hint, controlId)}
           </div>;
         })}
-        {advancedFields.map(([property, label, options]) => select(property, label, options))}
       </AdvancedControls>
     </StyleInspectorSection>
   );

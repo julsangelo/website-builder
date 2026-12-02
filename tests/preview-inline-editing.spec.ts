@@ -514,9 +514,16 @@ test("Heading typography follows the active breakpoint, resets, and survives rel
   await mobile.click();
   await expect(title).toHaveCSS("font-size", "20px");
   await expect(sizeControl.getByText("From Tablet")).toBeVisible();
-  await size.fill("16");
+  await expect(stylePanel(page).getByText("Heading · Mobile", { exact: true })).toBeVisible();
+  await size.fill("1");
+  await size.press("6");
   await expect(title).toHaveCSS("font-size", "16px");
   await expect(sizeControl.getByText("Changed on Mobile")).toBeVisible();
+  await undo.click();
+  await expect(title).toHaveCSS("font-size", "20px");
+  await expect(sizeControl.getByText("From Tablet")).toBeVisible();
+  await redo.click();
+  await expect(title).toHaveCSS("font-size", "16px");
   await desktop.click();
   await expect(title).toHaveCSS("font-size", "24px");
 
@@ -594,19 +601,39 @@ test("Text and Button typography updates owned preview text and the heading stay
   await selectLayer(copy.locator(".."), "Description");
   await expect(typography).toBeVisible();
   await expect(page.getByRole("button", { name: "Appearance", exact: true })).toHaveCount(0);
+
+  const scroll = stylePanel(page).locator('[data-slot="scroll-area-viewport"]');
+  const divider = page.locator('#inspector').locator('xpath=preceding-sibling::*[@role="separator"][1]');
+  await divider.press("End");
+  await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBe(240);
+  const textControls = typography.locator("xpath=ancestor::section[1]");
+  await expect(textControls.locator(':scope > div > [role="group"]')).toHaveText([
+    /^Font/, /^Weight/, /^Size/, /^Text color/, /^Alignment/, /^Line spacing/,
+  ]);
+  await expect(option("Style")).toHaveCount(0);
   const font = option("Font");
   await font.fill("Geor");
-  await expect(page.getByRole("option", { name: "Georgia" })).toBeVisible();
+  const georgia = page.getByRole("option", { name: "Georgia" });
+  await expect(georgia).toBeInViewport({ ratio: 1 });
+  const listbox = page.getByRole("listbox");
+  await expect(listbox).toBeInViewport({ ratio: 1 });
+  expect((await listbox.boundingBox())!.width).toBeLessThanOrEqual(240);
+  await expect(font).toBeFocused();
   await font.press("ArrowDown");
   await font.press("Enter");
   await expect(font).toHaveValue("Georgia");
   await option("Weight").selectOption("700");
+  const sample = textControls.getByText("Aa Bb Cc", { exact: true });
+  await expect(sample).toHaveCSS("font-family", "Georgia, serif");
+  await expect(sample).toHaveCSS("font-weight", "700");
+  await expect(option("Size unit")).toHaveValue("px");
   await option("Line spacing unit").selectOption("px");
   await field("Line spacing").fill("28");
   await openAdvanced(page, "Text");
   await field("Letter spacing").fill("-1px");
   await field("Text color").fill("#275d38");
   const right = page.getByRole("button", { name: "Right", exact: true });
+  await expect(right).toHaveAttribute("aria-pressed", "false");
   await right.focus();
   await right.press("Space");
   await expect(right).toHaveAttribute("aria-pressed", "true");
@@ -633,15 +660,25 @@ test("Text and Button typography updates owned preview text and the heading stay
   await field("Custom font family").fill('"Custom Family", Georgia, serif');
   await field("Custom weight").fill("575");
   await field("Custom style").fill("oblique 12deg");
+  await field("Custom size").fill("2ch");
   const tablet = page.getByRole("button", { name: "Tablet viewport" });
   await tablet.click();
   await openAdvanced(page, "Text");
   await expect(field("Custom font family")).toHaveValue('"Custom Family", Georgia, serif');
   await expect(field("Custom weight")).toHaveValue("575");
   await expect(field("Custom style")).toHaveValue("oblique 12deg");
+  await expect(field("Custom size")).toHaveValue("2ch");
+  await expect(font).toHaveValue('"Custom Family", Georgia, serif');
   await expect(copy).toHaveCSS("font-weight", "575");
   await expect(copy).toHaveCSS("font-style", "oblique 12deg");
   await expect(restoreStyle(page, "Font")).toHaveCount(0);
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await selectLayer(copy.locator(".."), "Description");
+  await openAdvanced(page, "Text");
+  await expect(field("Custom font family")).toHaveValue('"Custom Family", Georgia, serif');
+  await expect(field("Custom size")).toHaveValue("2ch");
+  await expect(field("Custom weight")).toHaveValue("575");
   await page.getByRole("button", { name: "Desktop viewport" }).click();
 
   await selectLayer(label.locator(".."), "CTA button");
@@ -662,11 +699,8 @@ test("Text and Button typography updates owned preview text and the heading stay
   await expect(label).toHaveCSS("white-space", "normal");
   await expect(copy).toHaveCSS("text-transform", "none");
 
-  const scroll = stylePanel(page).locator('[data-slot="scroll-area-viewport"]');
-  const divider = page.locator('#inspector').locator('xpath=preceding-sibling::*[@role="separator"][1]');
-  await divider.focus();
-  for (let step = 0; step < 5; step++) await divider.press("ArrowRight");
-  await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBeLessThanOrEqual(241);
+  await divider.press("End");
+  await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBe(240);
   await expect.poll(() => scroll.evaluate((viewport) => viewport.scrollWidth - viewport.clientWidth)).toBe(0);
   await scrollPastHeading(typography);
   await expect(typography.locator("..")).toHaveCSS("position", "sticky");
