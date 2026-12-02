@@ -104,7 +104,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { AppearanceInspector, ownsSurface, splitAppearanceStyles } from "./appearance-inspector";
 import { LayoutInspector } from "./layout-inspector";
 import { ButtonLinkControl, PreviewText } from "./preview-content";
-import { PreviewImage, type ImageEdit } from "./preview-image";
+import { defaultImageFit, PreviewImage, type ImageEdit } from "./preview-image";
 import { ownsText, splitTypographyStyles, TypographyInspector } from "./typography-inspector";
 import {
   applyDocumentOperation,
@@ -2559,7 +2559,7 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
         const withContent = Object.keys(content).length
           ? applyDocumentOperation(document, { type: "node.updateContent", pageId: page.id, nodeId, content })
           : document;
-        return objectFit === (resolveStyles(node, breakpoint).objectFit ?? "cover") ? withContent
+        return objectFit === (resolveStyles(node, breakpoint).objectFit ?? defaultImageFit) ? withContent
           : applyDocumentOperation(withContent, { type: "node.updateStyle", pageId: page.id, nodeId, breakpoint, styles: { objectFit } });
       });
     },

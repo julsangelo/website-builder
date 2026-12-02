@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDocumentOperation, canInsertAt, insertionAtSelection, proposeNodeMove, proposeNodeMoveAt, resolveStyles, selectionAfterDelete, validatePageTree, type InsertionTarget, type PageDocument, type SiteDocument } from "./builder-document.ts";
+import { applyDocumentOperation, canInsertAt, insertionAtSelection, proposeNodeMove, proposeNodeMoveAt, resolveStyleProperty, resolveStyles, selectionAfterDelete, validatePageTree, type InsertionTarget, type PageDocument, type SiteDocument } from "./builder-document.ts";
 import { buildSection, createBlock, createSection, sectionPresets } from "./builder-presets.ts";
 import { emptyDocument, loadEditorSave } from "./builder-storage.ts";
 
@@ -20,6 +20,35 @@ function insertPreset(id: string) {
     type: "node.insert", pageId: "page", parentId: null, index: 0, ...subtree,
   });
 }
+
+test("property sources follow the renderer cascade and preserve explicit values equal to inherited ones", () => {
+  const node = {
+    ...createBlock("box", "box"),
+    metadata: { appearance: "preset-card" },
+    styles: { base: { fontSize: 24, gap: "1rem" }, tablet: { fontSize: 20 }, mobile: { fontSize: 20 } },
+  };
+  assert.deepEqual(resolveStyleProperty(node, "mobile", "fontSize"), {
+    current: { source: "mobile", value: 20 },
+    resetTo: { source: "tablet", value: 20 },
+  });
+  assert.deepEqual(resolveStyleProperty(node, "tablet", "fontSize"), {
+    current: { source: "tablet", value: 20 },
+    resetTo: { source: "base", value: 24 },
+  });
+  assert.deepEqual(resolveStyleProperty(node, "mobile", "gap"), { current: { source: "base", value: "1rem" } });
+  assert.deepEqual(resolveStyleProperty(node, "base", "gap"), {
+    current: { source: "base", value: "1rem" },
+    resetTo: { source: "default", value: "0.75rem" },
+  });
+  assert.deepEqual(resolveStyleProperty(node, "mobile", "display"), { current: { source: "default", value: "grid" } });
+  assert.deepEqual(resolveStyleProperty(node, "mobile", "flexDirection"), { current: { source: "default", value: undefined } });
+  for (const breakpoint of ["base", "tablet", "mobile"] as const) {
+    const resolved = resolveStyles(node, breakpoint);
+    for (const property of ["fontSize", "gap", "display", "flexDirection"] as const) {
+      assert.equal(resolveStyleProperty(node, breakpoint, property).current.value, resolved[property]);
+    }
+  }
+});
 
 test("Hero and Content + media insert ordered, addressable subtrees atomically", () => {
   for (const [id, copyLabels] of [

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import type { NodeContent } from "@/lib/builder-document";
 
 export const objectFits = ["cover", "contain", "fill", "none", "scale-down"] as const;
+export const defaultImageFit = "cover";
 export type ImageFit = typeof objectFits[number];
 export type ImageEdit = { imageUrl?: string; alt: string; objectFit: ImageFit };
 
@@ -48,7 +49,7 @@ export function PreviewImage({ content, objectFit, objectPosition, placeholderCl
         {content.imageUrl ? (
           // User-supplied URLs and data URLs load directly in the browser.
           // eslint-disable-next-line @next/next/no-img-element
-          <img alt={content.alt ?? ""} className="absolute inset-0 block size-full" draggable={false} src={content.imageUrl} style={{ objectFit: objectFit ?? "cover", objectPosition }} />
+          <img alt={content.alt ?? ""} className="absolute inset-0 block size-full" draggable={false} src={content.imageUrl} style={{ objectFit: objectFit ?? defaultImageFit, objectPosition }} />
         ) : standalone && (
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_35%,rgba(255,255,255,.55),transparent_26%),radial-gradient(circle_at_25%_80%,rgba(36,46,39,.45),transparent_36%)]" />
         )}
@@ -103,7 +104,7 @@ function ImageEditForm({ content, objectFit, onCommit }: {
     const url = String(fields.get("url") ?? "").trim();
     const file = fileInput.current?.files?.[0];
     const alt = String(fields.get("alt") ?? "");
-    const fit = objectFits.find((value) => value === fields.get("fit")) ?? "cover";
+    const fit = objectFits.find((value) => value === fields.get("fit")) ?? defaultImageFit;
     let imageUrl: string | undefined;
     if (file && !file.type.startsWith("image/")) {
       setError("Choose a supported image file, such as PNG, JPEG, or WebP.");
@@ -152,7 +153,7 @@ function ImageEditForm({ content, objectFit, onCommit }: {
           <Input className="text-xs md:text-xs" defaultValue={content.alt ?? ""} name="alt" />
         </label>
         <label className="grid gap-1">Object fit
-          <select className="h-8 rounded-lg border border-input bg-transparent px-2 capitalize focus-visible:outline-orange-500" defaultValue={objectFit ?? "cover"} name="fit">
+          <select className="h-8 rounded-lg border border-input bg-transparent px-2 capitalize focus-visible:outline-orange-500" defaultValue={objectFit ?? defaultImageFit} name="fit">
             {objectFits.map((fit) => <option key={fit} value={fit}>{fit.replace("-", " ")}</option>)}
           </select>
         </label>

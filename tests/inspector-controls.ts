@@ -2,6 +2,10 @@ import type { Locator, Page } from "@playwright/test";
 
 export const stylePanel = (page: Page) => page.getByRole("tabpanel", { name: "Style" });
 
+export function restoreStyle(panel: Page | Locator, name: string) {
+  return panel.getByRole("group", { name, exact: true }).getByRole("button", { name: /^Restore / });
+}
+
 export async function openAdvanced(page: Page, title = "Layout") {
   const section = stylePanel(page).getByRole("button", { name: title, exact: true }).locator("xpath=ancestor::section[1]");
   const details = section.locator("details");

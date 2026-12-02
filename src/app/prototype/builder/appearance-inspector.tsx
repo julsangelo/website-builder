@@ -2,6 +2,7 @@ import { useId, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { resolveStyles, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
+import { defaultImageFit } from "./preview-image";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const surfaceProperties = [
@@ -74,6 +75,7 @@ const imagePositions = [
 ].map(([value, label]) => ({ value, label }));
 const corners = ["Top left", "Top right", "Bottom right", "Bottom left"];
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
+const imageDefaults = { objectFit: defaultImageFit, objectPosition: "50% 50%" } satisfies Partial<StyleValues>;
 
 function pixelValue(value: string | number | undefined) {
   if (value === undefined || typeof value === "number") return value === undefined ? "" : String(value);
@@ -137,13 +139,15 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
   const borderStyle = styles.borderStyle ?? "default";
   const borderOff = borderStyle === "none" || borderStyle === "hidden";
   const shadow = styles.boxShadow ?? "none";
-  const fit = styles.objectFit ?? "cover";
-  const position = String(styles.objectPosition ?? "50% 50%");
+  const fit = styles.objectFit ?? imageDefaults.objectFit;
+  const position = String(styles.objectPosition ?? imageDefaults.objectPosition);
 
   function field(property: AppearanceProperty, label: string, render: (fieldId: string) => ReactNode, associateLabel = true) {
     const fieldId = `${id}-${property}-${label.replaceAll(" ", "-").toLowerCase()}`;
     return (
-      <InspectorField id={associateLabel ? fieldId : undefined} label={label} properties={[property]} node={node} breakpoint={breakpoint} onReset={() => onReset(property)}>
+      <InspectorField id={associateLabel ? fieldId : undefined} label={label} properties={[property]} node={node} breakpoint={breakpoint}
+        rendererDefault={property === "objectFit" || property === "objectPosition" ? imageDefaults[property] : undefined}
+        onReset={() => onReset(property)}>
         {render(fieldId)}
       </InspectorField>
     );

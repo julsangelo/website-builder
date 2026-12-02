@@ -3,7 +3,8 @@ import { ChevronDown, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import type { Breakpoint, EditorNode, StyleValues } from "@/lib/builder-document";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { resolveStyleProperty, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
 
 export function StyleInspectorSection({ title, children }: { title: string; children: ReactNode }) {
   const [expanded, setExpanded] = useState(true);
@@ -75,28 +76,78 @@ export function CssValueInput({ id, property, value: resolved, hint, onChange, n
   );
 }
 
-export function InspectorField({ label, id, node, breakpoint, properties, onReset, children }: {
+const deviceNames = { base: "Desktop", tablet: "Tablet", mobile: "Mobile" };
+const unitlessProperties: readonly (keyof StyleValues)[] = ["fontWeight", "lineHeight", "opacity", "zIndex"];
+
+function formatStyleValue(property: keyof StyleValues, value: unknown) {
+  if (typeof value === "number") return unitlessProperties.includes(property) ? String(value) : `${value} px`;
+  if (typeof value === "string" && value.trim()) {
+    return value.replace(/^([+-]?(?:\d+\.?\d*|\.\d+))(px|rem|em|vw|vh)$/i, "$1 $2");
+  }
+}
+
+function propertyLabel(property: keyof StyleValues) {
+  return property[0].toUpperCase() + property.slice(1).replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
+}
+
+export function InspectorField({ label, id, node, breakpoint, properties, rendererDefault, onReset, children }: {
   label: string;
   id?: string;
   node: EditorNode;
   breakpoint: Breakpoint;
   properties: readonly (keyof StyleValues)[];
+  rendererDefault?: string;
   onReset: () => void;
   children: ReactNode;
 }) {
-  const local = properties.some((key) => Object.hasOwn(node.styles[breakpoint] ?? {}, key));
-  const inherited = breakpoint !== "base" && properties.some((key) =>
-    Object.hasOwn(node.styles.base, key) || (breakpoint === "mobile" && Object.hasOwn(node.styles.tablet ?? {}, key)));
+  const values = properties.map((property) => ({ property, ...resolveStyleProperty(node, breakpoint, property) }));
+  const mixed = values.some(({ current }) => current.source !== values[0].current.source);
+  const resetOutcomes = values.flatMap(({ property, resetTo }) => {
+    if (!resetTo) return [];
+    const name = properties.length === 1 ? label : propertyLabel(property);
+    const inheritedValue = formatStyleValue(property, resetTo.value);
+    const value = inheritedValue ?? rendererDefault;
+    if (value === undefined) return [`Restore default · ${name}`];
+    const source = inheritedValue === undefined || resetTo.source === "default" ? "default" : deviceNames[resetTo.source];
+    return [`Restore ${source} ${name.toLowerCase()} · ${value}`];
+  });
+  const resetLabel = resetOutcomes.join(". ");
+  function sourceLabel(source: Breakpoint | "default") {
+    if (source === "default") return "Default";
+    return `${source === breakpoint ? "Changed on" : "From"} ${deviceNames[source]}`;
+  }
+
   return (
-    <div className="min-w-0 space-y-1" role="group" aria-label={label}>
+    <div className="min-w-0 space-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring" role="group" aria-label={label} tabIndex={-1}>
       <div className="flex min-h-5 flex-wrap items-center gap-x-2 text-[11px]">
         <label htmlFor={id} className="font-medium text-zinc-700">{label}</label>
-        <span className="ml-auto text-zinc-500">{local ? (breakpoint === "base" ? "Set" : "Override") : inherited ? "Inherited" : "Default"}</span>
-        {local && <Button aria-label={`Reset ${label}`} title={breakpoint === "base" ? "Reset to default" : "Reset to inherited"}
-          variant="ghost" size="icon-sm" className="size-6 text-zinc-500 hover:text-orange-600" onClick={onReset}>
-          <RotateCcw className="size-3" />
-        </Button>}
+        <div className="ml-auto flex items-center gap-1">
+          {mixed ? <span className="text-zinc-600">Mixed sources</span> :
+            <span className={values[0].current.source === "default" ? "text-zinc-500" : "font-medium text-zinc-700"}>
+              {sourceLabel(values[0].current.source)}
+            </span>}
+          {resetLabel && (
+            <Tooltip>
+              <TooltipTrigger aria-label={resetLabel} className="size-6 text-zinc-600 hover:text-orange-600"
+                onClick={(event) => {
+                  if (event.detail === 0) event.currentTarget.closest<HTMLElement>('[role="group"]')?.focus();
+                  onReset();
+                }}
+                render={<Button variant="ghost" size="icon-sm" />} type="button">
+                <RotateCcw aria-hidden="true" className="size-3" />
+              </TooltipTrigger>
+              <TooltipContent className="grid gap-1 wrap-anywhere">
+                {resetOutcomes.map((outcome) => <span key={outcome}>{outcome}</span>)}
+              </TooltipContent>
+            </Tooltip>
+          )}
+        </div>
       </div>
+      {mixed && <ul className="text-[11px] text-zinc-600">
+        {values.map(({ property, current }) => <li key={property}>
+          {propertyLabel(property)} · {sourceLabel(current.source)}
+        </li>)}
+      </ul>}
       {children}
     </div>
   );

@@ -1,4 +1,4 @@
-import { openAdvanced, stylePanel } from "./inspector-controls";
+import { openAdvanced, restoreStyle, stylePanel } from "./inspector-controls";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { type PageDocument, type SiteDocument } from "../src/lib/builder-document";
@@ -236,7 +236,7 @@ test("tablet Grid tracks and gap reflow real children, inherit, reset, and persi
   await button(page, "Tablet viewport").click();
   await openAdvanced(page, "Layout");
   await expect(gap).toHaveValue("24px");
-  await button(page, "Reset Gap").click();
+  await restoreStyle(page, "Gap").click();
   await expect(frame).toHaveCSS("gap", "16px");
   await button(page, "About").click();
   await button(page, "Undo").click();
@@ -686,6 +686,47 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(headings).toHaveCount(0);
 });
 
+test("compound arrangement reports each responsive source and clears only the active properties", async ({ page }) => {
+  const { studio } = fixture([]);
+  const box = createBlock("responsive-box", "box");
+  box.styles = {
+    base: { display: "flex" },
+    tablet: { flexDirection: "column" },
+    mobile: { display: "block", gap: "12px" },
+  };
+  studio.rootIds.push(box.id);
+  studio.nodes[box.id] = box;
+  await openEditor(page, [studio]);
+  await button(row(page, box.id), "Box").click();
+
+  const arrangement = stylePanel(page).getByRole("group", { name: "Arrange children", exact: true });
+  const reset = restoreStyle(page, "Arrange children");
+  const frame = preview(page, box.id);
+  await button(page, "Mobile viewport").click();
+  await expect(arrangement.getByText("Mixed sources")).toBeVisible();
+  await expect(arrangement.getByText("Display · Changed on Mobile")).toBeVisible();
+  await expect(arrangement.getByText("Flex direction · From Tablet")).toBeVisible();
+  await expect(reset).toHaveAccessibleName("Restore Desktop display · flex");
+  await reset.hover();
+  await expect(page.getByRole("tooltip")).toHaveText("Restore Desktop display · flex");
+  await reset.click();
+  await expect(frame).toHaveCSS("display", "flex");
+  await expect(frame).toHaveCSS("flex-direction", "column");
+  await expect(arrangement.getByText("Display · From Desktop")).toBeVisible();
+  await expect(reset).toHaveCount(0);
+  expect((await stored(page)).document.pages[0].nodes[box.id].styles).toEqual({
+    ...box.styles,
+    mobile: { gap: "12px" },
+  });
+
+  await button(page, "Tablet viewport").click();
+  await expect(arrangement.getByText("Flex direction · Changed on Tablet")).toBeVisible();
+  await expect(reset).toHaveAccessibleName("Restore default · Flex direction");
+  await reset.click();
+  await expect(frame).toHaveCSS("flex-direction", "row");
+  await expect(arrangement.getByText("Flex direction · Default")).toBeVisible();
+});
+
 test("common Layout controls preserve custom values, group edits for undo, and fit the narrow inspector", async ({ page }) => {
   const { studio } = fixture(["hero"]);
   const root = studio.nodes[studio.rootIds[0]];
@@ -728,7 +769,7 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   await button(page, "Tablet viewport").click();
   await choice("Arrangement", "Horizontal").click();
   await choice("Arrangement", "Grid").click();
-  await button(layout, "Reset Arrange children").click();
+  await restoreStyle(layout, "Arrange children").click();
   expect((await stored(page)).document.pages[0].nodes[root.id].styles.tablet).toEqual(root.styles.tablet);
   await button(page, "Desktop viewport").click();
   await choice("Column presets", "2").click();

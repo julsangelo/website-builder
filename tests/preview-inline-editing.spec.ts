@@ -1,4 +1,4 @@
-import { openAdvanced, scrollPastHeading, stylePanel } from "./inspector-controls";
+import { openAdvanced, restoreStyle, scrollPastHeading, stylePanel } from "./inspector-controls";
 import { expect, test, type Page } from "@playwright/test";
 
 import { buildSection, sectionPresets } from "../src/lib/builder-presets";
@@ -318,7 +318,7 @@ test("Layout overrides inherit across viewports and survive reload and undo", as
   const display = page.getByRole("combobox", { name: "Display" });
   const columns = page.getByRole("textbox", { name: "Grid columns" });
   const gap = page.getByRole("textbox", { name: "Gap", exact: true });
-  const resetGap = page.getByRole("button", { name: "Reset Gap", exact: true });
+  const resetGap = restoreStyle(page, "Gap");
   const undo = page.getByRole("button", { name: "Undo", exact: true });
   const redo = page.getByRole("button", { name: "Redo", exact: true });
 
@@ -355,7 +355,8 @@ test("Layout overrides inherit across viewports and survive reload and undo", as
   await display.selectOption("none");
   await expect(section).toBeHidden();
   await expect(gap).toHaveCount(0);
-  await page.getByRole("button", { name: "Reset Display" }).click();
+  await expect(restoreStyle(page, "Display")).toHaveAccessibleName("Restore Desktop display · grid");
+  await restoreStyle(page, "Display").click();
   await expect(section).toHaveCSS("display", "grid");
   await expect(savedStatus(page)).toBeVisible();
   await page.reload();
@@ -435,7 +436,7 @@ test("Image Layout overrides fill the padded frame and reset to the wider breakp
   const tablet = page.getByRole("button", { name: "Tablet viewport" });
   const mobile = page.getByRole("button", { name: "Mobile viewport" });
   const width = page.getByRole("textbox", { name: "Width", exact: true });
-  const resetWidth = page.getByRole("button", { name: "Reset Width", exact: true });
+  const resetWidth = restoreStyle(page, "Width");
 
   await selectImage();
   await openAdvanced(page, "Layout");
@@ -487,8 +488,10 @@ test("Heading typography follows the active breakpoint, resets, and survives rel
   const title = hero.getByText("Spaces for slower living.", { exact: true });
   const titleNode = hero.locator('[data-node-id][aria-label="Heading"]');
   const size = page.getByRole("textbox", { name: "Size", exact: true });
-  const reset = page.getByRole("button", { name: "Reset Size", exact: true });
+  const sizeControl = stylePanel(page).getByRole("group", { name: "Size", exact: true });
+  const reset = restoreStyle(page, "Size");
   const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const redo = page.getByRole("button", { name: "Redo", exact: true });
   const desktop = page.getByRole("button", { name: "Desktop viewport" });
   const tablet = page.getByRole("button", { name: "Tablet viewport" });
   const mobile = page.getByRole("button", { name: "Mobile viewport" });
@@ -499,44 +502,76 @@ test("Heading typography follows the active breakpoint, resets, and survives rel
 
   await selectHeading();
   const defaultSize = await title.evaluate((element) => getComputedStyle(element).fontSize);
-  await size.fill("30");
-  await expect(title).toHaveCSS("font-size", "30px");
-  await tablet.click();
-  await expect(size).toHaveValue("30");
-  await expect(reset).toHaveCount(0);
   await size.fill("24");
-  await mobile.click();
+  await expect(sizeControl.getByText("Changed on Desktop")).toBeVisible();
   await expect(title).toHaveCSS("font-size", "24px");
-  await size.fill("18");
-  await expect(title).toHaveCSS("font-size", "18px");
+  await tablet.click();
+  await expect(size).toHaveValue("24");
+  await expect(sizeControl.getByText("From Desktop")).toBeVisible();
+  await expect(reset).toHaveCount(0);
+  await size.fill("20");
+  await expect(sizeControl.getByText("Changed on Tablet")).toBeVisible();
+  await mobile.click();
+  await expect(title).toHaveCSS("font-size", "20px");
+  await expect(sizeControl.getByText("From Tablet")).toBeVisible();
+  await size.fill("16");
+  await expect(title).toHaveCSS("font-size", "16px");
+  await expect(sizeControl.getByText("Changed on Mobile")).toBeVisible();
   await desktop.click();
-  await expect(title).toHaveCSS("font-size", "30px");
+  await expect(title).toHaveCSS("font-size", "24px");
 
   await expect(hero.locator("h1")).toHaveText("Spaces for slower living.");
   await page.getByRole("tab", { name: "Settings" }).click();
   await page.getByRole("combobox", { name: "Heading level" }).selectOption("h3");
   await expect(hero.locator("h3")).toHaveText("Spaces for slower living.");
-  await expect(title).toHaveCSS("font-size", "30px");
+  await expect(title).toHaveCSS("font-size", "24px");
   await expect(savedStatus(page)).toBeVisible();
   await page.reload();
 
   await selectHeading();
   await expect(hero.locator("h3")).toHaveText("Spaces for slower living.");
   await mobile.click();
-  await expect(size).toHaveValue("18");
-  await reset.click();
-  await expect(size).toHaveValue("24");
-  await expect(title).toHaveCSS("font-size", "24px");
+  await expect(size).toHaveValue("16");
+  await expect(reset).toHaveAccessibleName("Restore Tablet size · 20 px");
+  await size.press("Shift+Tab");
+  await expect(reset).toBeFocused();
+  await expect(page.getByRole("tooltip")).toHaveText("Restore Tablet size · 20 px");
+  await reset.press("Enter");
+  await expect(sizeControl).toBeFocused();
+  await expect(size).toHaveValue("20");
+  await expect(sizeControl.getByText("From Tablet")).toBeVisible();
+  await expect(title).toHaveCSS("font-size", "20px");
   await undo.click();
-  await expect(title).toHaveCSS("font-size", "18px");
-  await reset.click();
+  await expect(title).toHaveCSS("font-size", "16px");
+  await expect(sizeControl.getByText("Changed on Mobile")).toBeVisible();
+  await redo.click();
+  await expect(title).toHaveCSS("font-size", "20px");
+  await expect(sizeControl.getByText("From Tablet")).toBeVisible();
   await tablet.click();
+  await expect(reset).toHaveAccessibleName("Restore Desktop size · 24 px");
   await reset.click();
-  await expect(title).toHaveCSS("font-size", "30px");
+  await expect(title).toHaveCSS("font-size", "24px");
+  await expect(sizeControl.getByText("From Desktop")).toBeVisible();
   await mobile.click();
-  await expect(title).toHaveCSS("font-size", "30px");
-  await expect(reset).toHaveCount(0);
+  await expect(title).toHaveCSS("font-size", "24px");
+  await expect(sizeControl.getByText("From Desktop")).toBeVisible();
+  await undo.click();
+  await expect(title).toHaveCSS("font-size", "20px");
+  await expect(sizeControl.getByText("From Tablet")).toBeVisible();
+  await redo.click();
+  await expect(title).toHaveCSS("font-size", "24px");
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await selectHeading();
+  for (const viewport of [tablet, mobile]) {
+    await viewport.click();
+    await expect(size).toHaveValue("24");
+    await expect(title).toHaveCSS("font-size", "24px");
+    await expect(sizeControl.getByText("From Desktop")).toBeVisible();
+    await expect(reset).toHaveCount(0);
+  }
   await desktop.click();
+  await expect(reset).toHaveAccessibleName("Restore default · Size");
   await reset.click();
   await expect(title).toHaveCSS("font-size", defaultSize);
 });
@@ -606,7 +641,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   await expect(field("Custom style")).toHaveValue("oblique 12deg");
   await expect(copy).toHaveCSS("font-weight", "575");
   await expect(copy).toHaveCSS("font-style", "oblique 12deg");
-  await expect(page.getByRole("button", { name: "Reset Font", exact: true })).toHaveCount(0);
+  await expect(restoreStyle(page, "Font")).toHaveCount(0);
   await page.getByRole("button", { name: "Desktop viewport" }).click();
 
   await selectLayer(label.locator(".."), "CTA button");
@@ -744,7 +779,7 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await expect(field("Custom shadow")).toHaveValue("0 4px 12px rgb(0 0 0 / 30%)");
   await page.getByRole("button", { name: "Remove image", exact: true }).click();
   await expect(section).toHaveCSS("background-image", "none");
-  await page.getByRole("button", { name: "Reset Fill image", exact: true }).click();
+  await restoreStyle(page, "Fill image").click();
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   await opacity.fill("60");
   await expect(section).toHaveCSS("opacity", "0.6");
@@ -752,7 +787,7 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await expect(opacity).toHaveValue("60");
   await opacity.fill("25");
   await expect(section).toHaveCSS("opacity", "0.25");
-  await page.getByRole("button", { name: "Reset Opacity", exact: true }).click();
+  await restoreStyle(page, "Opacity").click();
   await expect(opacity).toHaveValue("60");
   await page.getByRole("button", { name: "Desktop viewport" }).click();
   await expect(opacity).toHaveValue(dragged);
@@ -803,7 +838,7 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
   };
   const field = (name: string) => page.getByRole("textbox", { name, exact: true });
   const position = field("Exact image position");
-  const resetPosition = page.getByRole("button", { name: "Reset Image position", exact: true });
+  const resetPosition = restoreStyle(page, "Image position");
   const fit = (name: string) => page.getByRole("group", { name: "Image fit options" }).getByRole("button", { name, exact: true });
   const viewport = (name: string) => page.getByRole("button", { name: `${name} viewport` }).click();
 
@@ -821,6 +856,8 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
   await expect(asset).toHaveCSS("object-fit", "contain");
   await expect(asset).toHaveCSS("object-position", "0% 0%");
   await expect(image.locator("[data-image-surface]")).toHaveCSS("border-top-left-radius", "18px");
+  await expect(restoreStyle(page, "Image fit")).toHaveAccessibleName("Restore default image fit · cover");
+  await expect(resetPosition).toHaveAccessibleName("Restore default image position · 50% 50%");
 
   await viewport("Tablet");
   await expect(resetPosition).toHaveCount(0);
@@ -833,7 +870,7 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
   await openAdvanced(page, "Appearance");
   await fit("Original").click();
   await expect(asset).toHaveCSS("object-fit", "none");
-  await page.getByRole("button", { name: "Reset Image fit", exact: true }).click();
+  await restoreStyle(page, "Image fit").click();
   await expect(asset).toHaveCSS("object-fit", "cover");
   await position.fill("right bottom");
   await expect(asset).toHaveCSS("object-position", "100% 100%");

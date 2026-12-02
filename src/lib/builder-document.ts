@@ -78,18 +78,35 @@ const containerStyleDefaults: Record<string, StyleValues> = {
   "preset-stat": { display: "grid", gap: "0.5rem" },
 };
 
-export function resolveStyles(node: EditorNode, breakpoint: Breakpoint): StyleValues {
+function styleLayers(node: EditorNode, breakpoint: Breakpoint) {
   const appearance = node.metadata?.appearance;
   const defaults = node.type === "section" && node.metadata?.preset === "navigation"
     ? { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" } as const
     : typeof appearance === "string" && Object.hasOwn(containerStyleDefaults, appearance)
       ? containerStyleDefaults[appearance] : undefined;
-  return {
-    ...defaults,
-    ...node.styles.base,
-    ...(breakpoint !== "base" && node.styles.tablet),
-    ...(breakpoint === "mobile" && node.styles.mobile),
-  };
+  const layers: { source: Breakpoint | "default"; styles: StyleValues }[] = [
+    { source: "default", styles: defaults ?? {} },
+    { source: "base", styles: node.styles.base },
+  ];
+  if (breakpoint !== "base" && node.styles.tablet) layers.push({ source: "tablet", styles: node.styles.tablet });
+  if (breakpoint === "mobile" && node.styles.mobile) layers.push({ source: "mobile", styles: node.styles.mobile });
+  return layers;
+}
+
+export function resolveStyles(node: EditorNode, breakpoint: Breakpoint): StyleValues {
+  return styleLayers(node, breakpoint).reduce<StyleValues>((resolved, { styles }) => ({ ...resolved, ...styles }), {});
+}
+
+export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, property: keyof StyleValues) {
+  const [defaults, ...saved] = styleLayers(node, breakpoint);
+  let current = { source: defaults.source, value: defaults.styles[property] };
+  for (const { source, styles } of saved) {
+    if (!Object.hasOwn(styles, property)) continue;
+    const resolved = { source, value: styles[property] };
+    if (source === breakpoint) return { current: resolved, resetTo: current };
+    current = resolved;
+  }
+  return { current };
 }
 
 export type DocumentOperation =
