@@ -1,8 +1,9 @@
-import { useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { resolveStyles, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
-import { defaultImageFit } from "./preview-image";
+import { decodeImage, defaultImageFit } from "./preview-image";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const surfaceProperties = [
@@ -64,8 +65,8 @@ const shadows = [
   { value: "0 12px 28px #0004", label: "Strong" },
 ];
 const imageFits = [
-  { value: "cover", label: "Fill", hint: "Fill the frame, cropping the edges if needed." },
   { value: "contain", label: "Fit", hint: "Show the whole image inside the frame." },
+  { value: "cover", label: "Crop", hint: "Fill the frame, cropping the edges if needed." },
   { value: "none", label: "Original", hint: "Keep the original image size." },
 ] as const;
 const imagePositions = [
@@ -76,6 +77,7 @@ const imagePositions = [
 const corners = ["Top left", "Top right", "Bottom right", "Bottom left"];
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 const imageDefaults = { objectFit: defaultImageFit, objectPosition: "50% 50%" } satisfies Partial<StyleValues>;
+const appearanceGroupClass = "min-w-0 space-y-2 rounded-lg border border-zinc-200 p-2";
 
 function pixelValue(value: string | number | undefined) {
   if (value === undefined || typeof value === "number") return value === undefined ? "" : String(value);
@@ -117,6 +119,108 @@ function ColorPicker({ id, label, value, onChange }: {
   );
 }
 
+function FillImageUrl({ id, image, onApply, onCancel }: {
+  id: string;
+  image?: string;
+  onApply: (image: string) => void;
+  onCancel: () => void;
+}) {
+  const input = useRef<HTMLInputElement>(null);
+  const active = useRef(false);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+  const errorId = `${id}-error`;
+
+  useEffect(() => {
+    active.current = true;
+    input.current?.focus();
+    return () => { active.current = false; };
+  }, []);
+
+  async function apply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !input.current) return;
+    const next = normalizeBackgroundImage(input.current.value.trim());
+    if (!next || next === "none") {
+      setError("Enter an HTTP or HTTPS image URL, or a path starting with /.");
+      input.current.focus();
+      return;
+    }
+    if (next === image) {
+      onCancel();
+      return;
+    }
+
+    setError("");
+    setPending(true);
+    try {
+      await decodeImage(next.slice(5, -2));
+    } catch {
+      if (active.current) {
+        setPending(false);
+        setError("This URL could not be loaded as an image. Check the link and try again.");
+        input.current?.focus();
+      }
+      return;
+    }
+    if (active.current) onApply(next);
+  }
+
+  return (
+    <form id={id} className="grid min-w-0 gap-1.5" onSubmit={apply} onKeyDown={(event) => {
+      if (event.key === "Escape") {
+        event.stopPropagation();
+        onCancel();
+      }
+    }}>
+      <label htmlFor={`${id}-url`} className="text-[11px] font-medium text-zinc-700">Background image URL</label>
+      <Input aria-describedby={error ? errorId : undefined} aria-invalid={!!error || undefined}
+        className="min-w-0 bg-zinc-50 text-xs md:text-xs" defaultValue={image?.slice(5, -2) ?? ""}
+        id={`${id}-url`} placeholder="https://…" readOnly={pending} ref={input} spellCheck={false}
+        type="text" inputMode="url" onChange={() => setError("")} />
+      {error && <p className="text-xs text-destructive" id={errorId} role="alert">{error}</p>}
+      <div className="flex flex-wrap gap-1">
+        <Button size="xs" type="submit" aria-disabled={pending}>{pending ? "Checking image…" : "Apply"}</Button>
+        <Button size="xs" type="button" variant="outline" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+function FillImage({ image, onChange }: { image?: string; onChange: (image: string) => void }) {
+  const formId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const [editing, setEditing] = useState(false);
+
+  function close() {
+    setEditing(false);
+    trigger.current?.focus();
+  }
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {image && <span aria-hidden="true" className="size-8 shrink-0 rounded border bg-cover bg-center" style={{ backgroundImage: image }} />}
+        <Button aria-controls={editing ? formId : undefined} aria-expanded={editing} ref={trigger}
+          className="px-2 text-[11px]" size="sm" type="button" variant="outline"
+          onClick={() => setEditing(!editing)}>
+          {image ? "Change image" : "Add image URL"}
+        </Button>
+        {image && (
+          <Button className="px-2 text-[11px]" size="sm" type="button" variant="outline" onClick={() => {
+            close();
+            onChange("none");
+          }}>Remove image</Button>
+        )}
+      </div>
+      {editing && <FillImageUrl key={image} id={formId} image={image} onCancel={close} onApply={(next) => {
+        close();
+        onChange(next);
+      }} />}
+    </div>
+  );
+}
+
 export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
   breakpoint: Breakpoint;
   node: EditorNode;
@@ -135,7 +239,6 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
   const mixedCorners = radius !== undefined && radius.some((value) => value !== radius[0]);
   const cornerValues = radius ?? (styles.borderRadius === undefined ? ["0", "0", "0", "0"] : undefined);
   const image = normalizeBackgroundImage(styles.backgroundImage);
-  const hasBackgroundImage = image !== undefined && image !== "none";
   const borderStyle = styles.borderStyle ?? "default";
   const borderOff = borderStyle === "none" || borderStyle === "hidden";
   const shadow = styles.boxShadow ?? "none";
@@ -183,48 +286,35 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
     onChange({ opacity: `${value}%` });
   }
 
-  function openImageField() {
-    const input = document.getElementById(`${id}-backgroundImage-background-image-url`);
-    const details = input?.closest("details");
-    if (details) details.open = true;
-    input?.focus();
-  }
-
   const surface = (
     <StyleInspectorSection title="Appearance">
-      {field("backgroundColor", "Fill color", (fieldId) => (
-        <div className="space-y-1">
-          <ColorPicker id={fieldId} label="Pick fill color" value={styles.backgroundColor} onChange={(backgroundColor) => onChange({ backgroundColor })} />
-          <InspectorChoices label="Fill color options" value={styles.backgroundColor?.toLowerCase()} options={[{ value: "transparent", label: "Transparent" }]}
-            onChange={() => onChange({ backgroundColor: "transparent" })} />
-        </div>
-      ))}
-      {field("backgroundImage", "Fill image", () => (
-        <div className="flex flex-wrap gap-1">
-          <Button className="h-7 gap-1 px-2 text-[11px]" size="sm" variant="outline" onClick={openImageField}>
-            {hasBackgroundImage && <span aria-hidden="true" className="size-4 rounded border bg-cover bg-center" style={{ backgroundImage: image }} />}
-            {hasBackgroundImage ? "Change image" : "Add image"}
-          </Button>
-          {hasBackgroundImage && (
-            <Button className="h-7 px-2 text-[11px]" size="sm" variant="outline" onClick={() => onChange({ backgroundImage: "none" })}>
-              Remove image
-            </Button>
-          )}
-        </div>
-      ), false)}
-      {field("opacity", "Opacity", (fieldId) => (
-        <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-          <input aria-label="Opacity slider" aria-valuetext={validPercentage ? `${percentage}%` : "Custom opacity"}
-            className="h-8 min-w-14 flex-1 accent-orange-600 focus-visible:outline-ring"
-            id={fieldId} type="range" min={0} max={100} step="any" value={validPercentage ? percentage : 100}
-            onChange={(event) => setOpacity(String(Math.round(event.target.valueAsNumber)))} />
-          <div className="flex w-24 items-start gap-1">
-            <InspectorNumber label="Opacity percentage" max={100} value={validPercentage ? percentage : ""} placeholder="Custom" onChange={setOpacity} />
-            <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">%</span>
+      <div role="group" aria-labelledby={`${id}-fill`} className={appearanceGroupClass}>
+        <h3 id={`${id}-fill`} className="text-xs font-semibold text-zinc-950">Fill</h3>
+        {field("backgroundColor", "Fill color", (fieldId) => (
+          <div className="space-y-1">
+            <ColorPicker id={fieldId} label="Pick fill color" value={styles.backgroundColor} onChange={(backgroundColor) => onChange({ backgroundColor })} />
+            <InspectorChoices label="Fill color options" value={styles.backgroundColor?.toLowerCase()} options={[{ value: "transparent", label: "Transparent" }]}
+              onChange={() => onChange({ backgroundColor: "transparent" })} />
           </div>
-        </div>
-      ))}
-      <div role="group" aria-label="Border" className="space-y-2 rounded-lg border border-zinc-200 p-2">
+        ))}
+        {field("backgroundImage", "Fill image", () => (
+          <FillImage image={image === "none" ? undefined : image} onChange={(backgroundImage) => onChange({ backgroundImage })} />
+        ), false)}
+        {field("opacity", "Opacity", (fieldId) => (
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+            <input aria-label="Opacity slider" aria-valuetext={validPercentage ? `${percentage}%` : "Custom opacity"}
+              className="h-8 min-w-14 flex-1 accent-orange-600 focus-visible:outline-ring"
+              id={fieldId} type="range" min={0} max={100} step="any" value={validPercentage ? percentage : 100}
+              onChange={(event) => setOpacity(String(Math.round(event.target.valueAsNumber)))} />
+            <div className="flex w-24 items-start gap-1">
+              <InspectorNumber label="Opacity percentage" max={100} value={validPercentage ? percentage : ""} placeholder="Custom" onChange={setOpacity} />
+              <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">%</span>
+            </div>
+          </div>
+        ))}
+      </div>
+      <div role="group" aria-labelledby={`${id}-border`} className={appearanceGroupClass}>
+        <h3 id={`${id}-border`} className="text-xs font-semibold text-zinc-950">Border</h3>
         {field("borderStyle", "Border style", (fieldId) => select(fieldId, borderStyle, [
           { value: "default", label: "Default" }, { value: "none", label: "None" },
           { value: "solid", label: "Solid" }, { value: "dashed", label: "Dashed" },
@@ -247,48 +337,53 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
           <ColorPicker id={fieldId} label="Pick border color" value={styles.borderColor} onChange={(borderColor) => onChange({ borderColor })} />
         ))}
       </div>
-      {field("borderRadius", "Corners", () => (
-        <div className="space-y-1">
-          <InspectorChoices label="Corner mode" value={separateCorners || mixedCorners ? "separate" : "linked"} options={[
-            { value: "linked", label: "Linked", hint: "Set all four corners together." },
-            { value: "separate", label: "Separate", hint: "Edit each corner independently." },
-          ]} onChange={(mode) => {
-            setSeparateCorners(mode === "separate");
-            if (mode === "linked" && mixedCorners) onChange({ borderRadius: radius[0] + "px" });
-          }} />
-          {separateCorners || mixedCorners ? (
-            cornerValues ? <div className="grid grid-cols-1 gap-1.5 @min-[16rem]:grid-cols-2">
-              {corners.map((corner, index) => (
-                <label key={corner} className="text-[11px] text-zinc-600">
-                  {corner} (px)
-                  <InspectorNumber label={corner + " radius in pixels"} value={cornerValues[index]} onChange={(value) => {
-                    onChange({ borderRadius: cornerValues.map((current, i) => (i === index ? value : current) + "px").join(" ") });
-                  }} />
-                </label>
-              ))}
-            </div> : <p className="text-xs text-zinc-600">Edit custom corners in Advanced.</p>
-          ) : (
-            <div className="flex items-start gap-1.5">
-              <InspectorNumber label="Corner radius in pixels" value={radius?.[0] ?? ""}
-                placeholder={styles.borderRadius === undefined ? "Default" : "Custom"}
-                onChange={(value) => onChange({ borderRadius: value + "px" })} />
-              <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">px</span>
-            </div>
-          )}
-        </div>
-      ), false)}
-      {field("boxShadow", "Shadow", () => (
-        <>
-          <InspectorChoices label="Shadow presets" options={shadows.map((option) => ({
-            ...option,
-            icon: <span aria-hidden="true" className="size-3 rounded-sm border bg-white" style={{ boxShadow: option.value }} />,
-          }))} value={shadow} onChange={(boxShadow) => onChange({ boxShadow })} />
-          {!shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
-        </>
-      ), false)}
+      <div className={appearanceGroupClass}>
+        {field("borderRadius", "Corners", () => (
+          <div className="space-y-1">
+            <InspectorChoices label="Corner mode" value={separateCorners || mixedCorners ? "separate" : "linked"} options={[
+              { value: "linked", label: "Linked", hint: "Set all four corners together." },
+              { value: "separate", label: "Separate", hint: "Edit each corner independently." },
+            ]} onChange={(mode) => {
+              setSeparateCorners(mode === "separate");
+              if (mode === "linked" && mixedCorners) onChange({ borderRadius: radius[0] + "px" });
+            }} />
+            {separateCorners || mixedCorners ? (
+              cornerValues ? <div className="grid grid-cols-1 gap-1.5 @min-[16rem]:grid-cols-2">
+                {corners.map((corner, index) => (
+                  <label key={corner} className="text-[11px] text-zinc-600">
+                    {corner} (px)
+                    <InspectorNumber label={corner + " radius in pixels"} value={cornerValues[index]} onChange={(value) => {
+                      onChange({ borderRadius: cornerValues.map((current, i) => (i === index ? value : current) + "px").join(" ") });
+                    }} />
+                  </label>
+                ))}
+              </div> : <p className="text-xs text-zinc-600">Edit custom corners in Advanced.</p>
+            ) : (
+              <div className="flex items-start gap-1.5">
+                <InspectorNumber label="Corner radius in pixels" value={radius?.[0] ?? ""}
+                  placeholder={styles.borderRadius === undefined ? "Default" : "Custom"}
+                  onChange={(value) => onChange({ borderRadius: value + "px" })} />
+                <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">px</span>
+              </div>
+            )}
+          </div>
+        ), false)}
+      </div>
+      <div className={appearanceGroupClass}>
+        {field("boxShadow", "Shadow", () => (
+          <>
+            <InspectorChoices diagramColumns={4} label="Shadow presets" options={shadows.map((option) => ({
+              ...option,
+              icon: <span aria-hidden="true" className="grid h-8 w-full place-items-center">
+                <span className="h-5 w-8 max-w-full scale-75 rounded border border-zinc-300 bg-white" style={{ boxShadow: option.value }} />
+              </span>,
+            }))} value={shadow} onChange={(boxShadow) => onChange({ boxShadow })} />
+            {!shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
+          </>
+        ), false)}
+      </div>
       <AdvancedControls>
         {cssValue("backgroundColor", "Exact fill color", "Enter a color such as #275d38, plum, or transparent.")}
-        {cssValue("backgroundImage", "Background image URL", "Enter an HTTP(S) URL, a path starting with /, or none.", normalizeBackgroundImage)}
         {cssValue("opacity", "Exact opacity", "Enter a number from 0 to 1 or a percentage from 0% to 100%.", normalizeOpacity)}
         {field("borderStyle", "Exact border style", (fieldId) => select(fieldId, borderStyle, borderStyles.map((value) => ({ value, label: value })),
           (borderStyle) => onChange({ borderStyle }), true))}
@@ -316,11 +411,10 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
         <StyleInspectorSection title="Framing">
           {field("objectFit", "Image fit", () => (
             <>
-              <InspectorChoices label="Image fit options" value={fit} options={imageFits.map((option) => ({
+              <InspectorChoices diagramColumns={3} label="Image fit options" value={fit} options={imageFits.map((option) => ({
                 ...option,
-                icon: <span aria-hidden="true" className="relative flex h-3 w-4 items-center justify-center overflow-hidden rounded-sm border">
-                  <span className={option.value === "cover" ? "h-full w-full bg-current" : option.value === "contain" ? "h-1.5 w-3 bg-current" : "size-1.5 bg-current"} />
-                </span>,
+                icon: <span aria-hidden="true" className="aspect-[16/9] w-full max-w-16 rounded-sm border border-zinc-300 bg-zinc-100 bg-[url('/prototype/forma-hero.png')] bg-center bg-no-repeat"
+                  style={{ backgroundSize: option.value === "none" ? "24px" : option.value }} />,
               }))} onChange={(value) => {
                 const option = imageFits.find((option) => option.value === value);
                 if (option) onChange({ objectFit: option.value });

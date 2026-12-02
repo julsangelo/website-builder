@@ -740,19 +740,42 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await page.locator(`[data-layer-node-id="${sectionId}"]`).getByRole("button", { name: "Content + media", exact: true }).click();
   await expect(page.getByRole("group", { name: "Image fit", exact: true })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Add image", exact: true }).press("Enter");
-  await expect(field("Background image URL")).toBeFocused();
+  const fill = page.getByRole("group", { name: "Fill", exact: true });
+  const addImage = fill.getByRole("button", { name: "Add image URL", exact: true });
+  const changeImage = fill.getByRole("button", { name: "Change image", exact: true });
+  const imageUrl = fill.getByRole("textbox", { name: "Background image URL" });
+  await addImage.press("Enter");
+  await expect(imageUrl).toBeFocused();
+  await expect(imageUrl).not.toHaveCSS("box-shadow", "none");
+  await imageUrl.fill("/prototype/forma-project-1.png");
+  await imageUrl.press("Enter");
+  await expect(changeImage).toBeFocused();
+  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
+  await expect(fill.locator("span[style*='background-image']")).toHaveCSS("background-image", /forma-project-1\.png/);
+  await changeImage.press("Enter");
+  await expect(imageUrl).toHaveValue("/prototype/forma-project-1.png");
+  await imageUrl.fill("url(javascript:example)");
+  await imageUrl.press("Enter");
+  await expect(imageUrl).toHaveAttribute("aria-invalid", "true");
+  await expect(fill.getByRole("alert")).toContainText("Enter an HTTP or HTTPS image URL");
+  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
+  await page.route("**/not-an-image.txt", (route) => route.fulfill({ contentType: "text/plain", body: "Text" }));
+  await imageUrl.fill("/not-an-image.txt");
+  await imageUrl.press("Enter");
+  await expect(fill.getByRole("alert")).toContainText("could not be loaded as an image");
+  await expect(imageUrl).toBeFocused();
+  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
+  await imageUrl.press("Escape");
+  await expect(changeImage).toBeFocused();
+  await expect(imageUrl).toHaveCount(0);
+
+  await openAdvanced(page, "Appearance");
   await field("Exact fill color").fill("rgb(39 93 56 / 80%)");
   await expect(section).toHaveCSS("background-color", "rgba(39, 93, 56, 0.8)");
   await field("Exact fill color").fill("not-a-color");
   await expect(field("Exact fill color")).toHaveAttribute("aria-invalid", "true");
   await field("Exact fill color").press("Escape");
   await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
-  await field("Background image URL").fill("/prototype/forma-project-1.png");
-  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
-  await field("Background image URL").fill("url(javascript:example)");
-  await expect(field("Background image URL")).toHaveAttribute("aria-invalid", "true");
-  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   const opacity = field("Opacity percentage");
   const slider = page.getByRole("slider", { name: "Opacity slider" });
   await opacity.fill("75");
@@ -787,8 +810,10 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await expect(slider).toHaveValue(dragged);
   await option("Blend mode").selectOption("multiply");
   await expect(section).toHaveCSS("mix-blend-mode", "multiply");
-  await page.getByRole("button", { name: "Subtle", exact: true }).press("Space");
-  await expect(page.getByRole("button", { name: "Subtle", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const subtle = page.getByRole("button", { name: "Subtle", exact: true });
+  await expect(subtle.locator("span[style*='box-shadow']")).not.toHaveCSS("box-shadow", "none");
+  await subtle.press("Space");
+  await expect(subtle).toHaveAttribute("aria-pressed", "true");
   await field("Custom shadow").fill("0 4px 12px rgb(0 0 0 / 30%)");
   await expect(page.getByRole("button", { name: "Subtle", exact: true })).toHaveAttribute("aria-pressed", "false");
   await expect(section).toHaveCSS("box-shadow", "rgba(0, 0, 0, 0.3) 0px 4px 12px 0px");
@@ -811,7 +836,16 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await openAdvanced(page, "Appearance");
   await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
   await expect(field("Custom shadow")).toHaveValue("0 4px 12px rgb(0 0 0 / 30%)");
+  await changeImage.click();
+  await imageUrl.fill("/prototype/forma-project-2.png");
+  await imageUrl.press("Enter");
+  await expect(section).toHaveCSS("background-image", /forma-project-2\.png/);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(section).toHaveCSS("background-image", /forma-project-2\.png/);
   await page.getByRole("button", { name: "Remove image", exact: true }).click();
+  await expect(addImage).toBeFocused();
   await expect(section).toHaveCSS("background-image", "none");
   await restoreStyle(page, "Fill image").click();
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
@@ -828,6 +862,7 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await expect(savedStatus(page)).toBeVisible();
   await page.reload();
   await page.locator(`[data-layer-node-id="${sectionId}"]`).getByRole("button", { name: "Content + media", exact: true }).click();
+  await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   await expect(page.getByRole("group", { name: "Shadow", exact: true }).getByText("Custom shadow", { exact: true })).toBeVisible();
   await openAdvanced(page, "Appearance");
   await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
@@ -835,6 +870,10 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
 
   await insert("Card");
   const card = node("Card").getByText("Card title", { exact: true }).locator("xpath=ancestor::div[@data-slot='card']");
+  await addImage.click();
+  await imageUrl.fill("/prototype/forma-project-3.png");
+  await imageUrl.press("Enter");
+  await expect(card).toHaveCSS("background-image", /forma-project-3\.png/);
   await page.locator('input[type="color"]').and(page.getByLabel("Fill color")).fill("#f5eee0");
   await option("Border style").selectOption("dashed");
   await field("Border width in pixels").fill("4");
@@ -861,6 +900,15 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await expect(button).toHaveCSS("border-top-left-radius", "22px");
   await page.getByRole("button", { name: "Transparent", exact: true }).click();
   await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Open Inspector" }).click();
+  await expect(fill.getByRole("button", { name: "Transparent" })).toHaveAttribute("aria-pressed", "true");
+  await addImage.press("Enter");
+  await expect(imageUrl).toBeFocused();
+  await expect.poll(() => scroll.evaluate((viewport) => viewport.scrollWidth - viewport.clientWidth)).toBe(0);
+  await imageUrl.press("Escape");
+  await expect(addImage).toBeFocused();
 });
 
 test("Image appearance inherits across breakpoints and keeps edits and resets through reload and undo", async ({ page }) => {
@@ -875,13 +923,25 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
   const resetPosition = restoreStyle(page, "Image position");
   const fit = (name: string) => page.getByRole("group", { name: "Image fit options" }).getByRole("button", { name, exact: true });
   const viewport = (name: string) => page.getByRole("button", { name: `${name} viewport` }).click();
+  await page.route("**/portrait-framing.svg", (route) => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="640"><rect width="240" height="640" fill="teal"/><circle cx="120" cy="140" r="80" fill="gold"/></svg>',
+  }));
 
   await selectImage();
   await image.getByRole("button", { name: "Edit image", exact: true }).click();
   const replace = page.getByRole("dialog", { name: "Replace image" });
-  await replace.getByRole("textbox", { name: "Image URL" }).fill("/prototype/forma-project-2.png");
+  await replace.getByRole("textbox", { name: "Image URL" }).fill("/portrait-framing.svg");
   await replace.getByRole("button", { name: "Apply", exact: true }).click();
   await expect(asset).toBeVisible();
+  await expect.poll(() => asset.evaluate((img: HTMLImageElement) => img.naturalHeight / img.naturalWidth)).toBeGreaterThan(1);
+  await expect.poll(() => asset.evaluate((img) => img.clientWidth / img.clientHeight)).toBeGreaterThan(1);
+  const sample = (choice: string) => fit(choice).locator("span[aria-hidden]");
+  await expect(sample("Fit")).toHaveCSS("background-size", "contain");
+  await expect(sample("Crop")).toHaveCSS("background-size", "cover");
+  await expect(sample("Fit")).toHaveCSS("background-image", await sample("Crop").evaluate((el) => getComputedStyle(el).backgroundImage));
+  expect(await sample("Fit").evaluate((el) => [el.clientWidth, el.clientHeight]))
+    .toEqual(await sample("Crop").evaluate((el) => [el.clientWidth, el.clientHeight]));
   await fit("Fit").press("Enter");
   await page.getByRole("combobox", { name: "Image position", exact: true }).selectOption("left top");
   await openAdvanced(page, "Appearance");
@@ -895,7 +955,7 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
 
   await viewport("Tablet");
   await expect(resetPosition).toHaveCount(0);
-  await fit("Fill").click();
+  await fit("Crop").click();
   await openAdvanced(page, "Appearance");
   await position.fill("25% 75%");
   await viewport("Mobile");

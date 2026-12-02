@@ -11,6 +11,12 @@ export const defaultImageFit = "cover";
 export type ImageFit = typeof objectFits[number];
 export type ImageEdit = { imageUrl?: string; alt: string; objectFit: ImageFit };
 
+export function decodeImage(source: string) {
+  const image = new Image();
+  image.src = source;
+  return image.decode();
+}
+
 function readImage(file: File) {
   return new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -119,11 +125,7 @@ function ImageEditForm({ content, objectFit, onCommit }: {
     setPending(true);
     try {
       imageUrl = file ? await readImage(file) : (url && url !== initialUrl ? url : undefined);
-      if (imageUrl) {
-        const image = new Image();
-        image.src = imageUrl;
-        await image.decode();
-      }
+      if (imageUrl) await decodeImage(imageUrl);
     } catch {
       if (active.current) {
         setError(file ? "This file could not be loaded as an image. Try another file." : "This URL could not be loaded as an image. Check the link and try again.");
