@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  Fragment,
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -124,6 +125,7 @@ import {
   type MovePlacement,
   type NodeContent,
   type PageDocument,
+  type StyleValues,
   type SiteDocument,
 } from "@/lib/builder-document";
 import { buildSection, createBlock, sectionPresets } from "@/lib/builder-presets";
@@ -1650,66 +1652,75 @@ function InspectorSection({ title, children }: { title: string; children: ReactN
   return <section className="space-y-3 border-b border-zinc-200 p-4"><h2 className="text-xs font-semibold">{title}</h2>{children}</section>;
 }
 
-function Inspector({ actions, breakpoint, compact = false }: { actions: EditorActions; breakpoint: Breakpoint; compact?: boolean }) {
+function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint: Breakpoint }) {
   const { page, selectedNode: node } = actions;
   const [tab, setTab] = useState("style");
   const gesture = useRef<symbol | undefined>(undefined);
   const hasSettings = node?.type === "heading" || node?.type === "input";
-  const showLayout = !!node && node.type !== "text";
-  const showTypography = !!node && ownsText(node);
-  const showAppearance = !!node && ownsSurface(node);
+  const hiddenNode = page && node ? ancestorNodes(page, node).reverse().find(
+    (ancestor) => !ancestor.visible || resolveStyles(ancestor, breakpoint).display === "none",
+  ) : undefined;
+  const layerName = node ? nodeDetails(node).label : "";
+  const device = canvasViewportPresets[breakpoint === "base" ? "desktop" : breakpoint].label;
+  const selectionKey = page && node ? page.id + ":" + node.id : undefined;
+  const text = node && ownsText(node) && <TypographyInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
+  const appearance = node && ownsSurface(node) && <AppearanceInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
+  const textFirst = node?.type === "heading" || node?.type === "text";
+
+  function changeStyle(styles: Partial<StyleValues>) {
+    if (page && node) actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current);
+  }
+
+  function resetStyle(property: keyof StyleValues | readonly (keyof StyleValues)[]) {
+    if (page && node) actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, property });
+  }
+
   return (
     <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-white">
       <Tabs className="min-h-0 flex-1 !gap-0" onValueChange={(value) => setTab(String(value))} value={hasSettings ? tab : "style"}>
         <div className="flex h-12 shrink-0 items-center border-b border-zinc-200 px-4 text-xs"><TabsList className="!grid !h-full !w-40 grid-cols-2 !gap-0 !p-0" variant="line"><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs data-active:text-zinc-950 after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600" value="style">Style</TabsTrigger><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600 disabled:opacity-40" disabled={!hasSettings} value="settings">Settings</TabsTrigger></TabsList></div>
-        <TabsContent className="min-h-0" value="style"
+        <TabsContent className="min-h-0 min-w-0 flex-col not-data-hidden:flex focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500" value="style"
           onFocusCapture={(event) => { gesture.current = event.target instanceof HTMLInputElement ? Symbol() : undefined; }}
           onBlurCapture={() => { gesture.current = undefined; }}
           onPointerDownCapture={(event) => {
             if (event.target instanceof HTMLInputElement && event.target.type === "range") gesture.current = Symbol();
           }}
         >
-          <ResizablePanelGroup className="min-h-0 flex-1" id="inspector-sections" orientation="vertical">
-            {page && node && showLayout && (
-              <>
-                <ResizablePanel defaultSize="38" id="layout" minSize={compact ? "56px" : "210px"}>
-                  <LayoutInspector
-                    breakpoint={breakpoint}
-                    key={`${page.id}:${node.id}:${breakpoint}`}
-                    node={node}
-                    onChange={(styles) => actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current)}
-                    onReset={(property) => actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, property })}
-                  />
-                </ResizablePanel>
-                {(showTypography || showAppearance) && <ResizableHandle className="bg-zinc-200 hover:bg-orange-500" withHandle />}
-              </>
+          {node && (
+            <div className="shrink-0 border-b border-zinc-200 px-4 py-2">
+              <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
+                <span className="truncate font-medium text-zinc-950" title={layerName}>{layerName}</span>
+                <span className="shrink-0 text-zinc-600">{" · "}{device}</span>
+              </p>
+              {hiddenNode && (
+                <p className="mt-1 flex items-start gap-1.5 text-[11px] text-zinc-600">
+                  <EyeOff aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
+                  <span className="min-w-0">
+                    {hiddenNode.id === node.id
+                      ? "This layer is hidden on the canvas."
+                      : "Hidden on the canvas because an ancestor layer is hidden."}
+                  </span>
+                </p>
+              )}
+            </div>
+          )}
+          <ScrollArea
+            className="min-h-0 flex-1 [&_[data-slot=scroll-area-content]]:w-full"
+            key={selectionKey}
+            viewportClassName="scroll-pt-10 focus-visible:-outline-offset-2"
+          >
+            {node ? (
+              <Fragment key={breakpoint}>
+                {textFirst && text}
+                {node.type === "image" && appearance}
+                {node.type !== "text" && <LayoutInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />}
+                {!textFirst && text}
+                {node.type !== "image" && appearance}
+              </Fragment>
+            ) : (
+              <p className="p-4 text-xs/5 text-zinc-600">Select an element on the canvas or in Layers to edit its style.</p>
             )}
-            {page && node && showTypography && (
-              <>
-                <ResizablePanel defaultSize="42" id="typography" minSize={compact ? "56px" : "240px"}>
-                  <TypographyInspector
-                    breakpoint={breakpoint}
-                    key={`${page.id}:${node.id}:${breakpoint}`}
-                    node={node}
-                    onChange={(styles) => actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current)}
-                    onReset={(property) => actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, property })}
-                  />
-                </ResizablePanel>
-                {showAppearance && <ResizableHandle className="bg-zinc-200 hover:bg-orange-500" withHandle />}
-              </>
-            )}
-            {page && node && showAppearance && (
-              <ResizablePanel defaultSize="20" id="appearance" minSize={compact ? "56px" : "120px"}>
-                <AppearanceInspector
-                  breakpoint={breakpoint}
-                  key={`${page.id}:${node.id}:${breakpoint}`}
-                  node={node}
-                  onChange={(styles) => actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current)}
-                  onReset={(property) => actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, property })}
-                />
-              </ResizablePanel>
-            )}
-          </ResizablePanelGroup>
+          </ScrollArea>
         </TabsContent>
         <TabsContent className="min-h-0 overflow-auto" value="settings">
           {node?.type === "heading" && (
@@ -2133,7 +2144,7 @@ function Canvas({ actions, compact, onViewportChange, page, pageMenu, variant, v
           </CompactPanel>
           {compact && variant !== "b" && (
             <CompactPanel icon={Settings2} title="Inspector">
-              <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} compact />
+              <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} />
             </CompactPanel>
           )}
         </div>

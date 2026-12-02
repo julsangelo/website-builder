@@ -1,4 +1,4 @@
-import { openAdvanced } from "./inspector-controls";
+import { openAdvanced, stylePanel } from "./inspector-controls";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { type PageDocument, type SiteDocument } from "../src/lib/builder-document";
@@ -192,13 +192,13 @@ for (const viewport of viewports) {
       await expect(preview(page, description.id)).toBeVisible();
 
       await button(row(page, eyebrow.id), "Eyebrow").click();
-      await expect(button(page, "Typography")).toBeVisible();
+      await expect(button(stylePanel(page), "Text")).toBeVisible();
       await expect(button(page, "Layout")).toHaveCount(0);
       await expect(button(page, "Appearance")).toHaveCount(0);
       await button(row(page, "content-media-0"), "Content + media").click();
       await expect(button(page, "Layout")).toBeVisible();
       await expect(button(page, "Appearance")).toBeVisible();
-      await expect(button(page, "Typography")).toHaveCount(0);
+      await expect(button(stylePanel(page), "Text")).toHaveCount(0);
     });
   });
 }
@@ -613,6 +613,79 @@ test("a Layers drag scrolls a long tree and applies the indicated sibling positi
   expect((await stored(page)).document.pages[0].rootIds.slice(0, 5)).toEqual(["extra-0", "extra-1", "extra-4", "extra-2", "extra-3"]);
 });
 
+test("Style keeps selection context and collapsible headings usable at minimum width", async ({ page }) => {
+  const { studio, second } = fixture();
+  const heading = Object.values(studio.nodes).find((node) => node.type === "heading")!;
+  const parent = studio.nodes[heading.parentId!];
+  const parentName = String(parent.metadata?.label);
+  const name = "An intentionally long nested heading for the editor selection context " + "LongLayerName".repeat(12);
+  heading.metadata = { ...heading.metadata, label: name };
+  parent.styles.mobile = { ...parent.styles.mobile, display: "none" };
+  await openEditor(page, [studio, second]);
+
+  const style = page.getByRole("tabpanel", { name: "Style" });
+  const empty = style.getByText("Select an element on the canvas or in Layers to edit its style.");
+  const viewport = style.locator('[data-slot="scroll-area-viewport"]');
+  const context = style.getByTitle(name).locator("..");
+  const headings = style.getByRole("heading", { level: 2 });
+  await expect(empty).toBeVisible();
+  await preview(page, heading.id).press("Enter");
+  await expect(preview(page, heading.id)).toHaveAttribute("aria-pressed", "true");
+  await expect(context).toHaveText(name + " · Desktop");
+  await expect(headings).toHaveText(["Text", "Layout"]);
+
+  const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
+  await handle.press("End");
+  await expect.poll(async () => Math.round((await style.boundingBox())!.width)).toBe(240);
+  await expect(viewport).toHaveCount(1);
+  expect(await style.getByTitle(name).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  await expect(style.getByText("· Desktop", { exact: true })).toBeInViewport();
+  expect(await viewport.evaluate((el) => el.scrollWidth)).toBe(await viewport.evaluate((el) => el.clientWidth));
+
+  const text = button(style, "Text");
+  const layout = button(style, "Layout");
+  await viewport.evaluate((el) => { el.scrollTop = 100; });
+  const viewportTop = (await viewport.boundingBox())!.y;
+  expect(Math.abs((await text.boundingBox())!.y - viewportTop)).toBeLessThan(2);
+  await viewport.evaluate((el) => { el.scrollTop = 0; });
+  const before = (await layout.boundingBox())!.y;
+  await text.press("Enter");
+  await expect(text).toBeFocused();
+  await expect(text).toHaveAttribute("aria-expanded", "false");
+  await expect(text).toHaveCSS("outline-width", "2px");
+  expect((await layout.boundingBox())!.y).toBeLessThan(before);
+  await page.keyboard.press("Tab");
+  await expect(layout).toBeFocused();
+  await expect(layout).toBeInViewport();
+  await expect(layout).toHaveCSS("outline-width", "2px");
+
+  await button(page, "Tablet viewport").click();
+  await expect(context).toHaveText(name + " · Tablet");
+  await button(page, "Mobile viewport").click();
+  await expect(context).toHaveText(name + " · Mobile");
+  const ancestorNotice = style.getByText("Hidden on the canvas because an ancestor layer is hidden.");
+  await expect(ancestorNotice).toBeVisible();
+  await button(page, "Desktop viewport").click();
+  await expect(ancestorNotice).toHaveCount(0);
+  await button(row(page, parent.id), "Hide " + parentName).click();
+  await button(row(page, parent.id), parentName).click();
+  await expect(style.getByText("This layer is hidden on the canvas.")).toBeVisible();
+  await button(row(page, heading.id), name).press("Space");
+  await expect(button(row(page, heading.id), name)).toHaveAttribute("aria-current", "true");
+  await expect(context).toHaveText(name + " · Desktop");
+  await expect(ancestorNotice).toBeVisible();
+  await expect(preview(page, heading.id)).toHaveCount(0);
+
+  const image = Object.values(studio.nodes).find((node) => node.type === "image")!;
+  await preview(page, image.id).press("Enter");
+  await expect(headings.first()).toHaveText("Framing");
+  await button(row(page, studio.rootIds[0]), "Hero").click();
+  await expect(headings.first()).toHaveText("Layout");
+  await button(page, "About").click();
+  await expect(empty).toBeVisible();
+  await expect(headings).toHaveCount(0);
+});
+
 test("common Layout controls preserve custom values, group edits for undo, and fit the narrow inspector", async ({ page }) => {
   const { studio } = fixture(["hero"]);
   const root = studio.nodes[studio.rootIds[0]];
@@ -643,9 +716,8 @@ test("common Layout controls preserve custom values, group edits for undo, and f
     expect(await viewport.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
   const layoutViewport = layout.locator('xpath=ancestor::div[@data-slot="scroll-area-viewport"]');
-  await layoutViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  await layoutViewport.evaluate((element) => { element.scrollTop = 120; });
   const heading = button(layout, "Layout");
-  await expect(heading).not.toHaveCSS("box-shadow", "none");
   expect(Math.abs((await heading.boundingBox())!.y - (await layoutViewport.boundingBox())!.y)).toBeLessThan(2);
   await advanced.locator("summary").click();
   await button(page, "Tablet viewport").click();

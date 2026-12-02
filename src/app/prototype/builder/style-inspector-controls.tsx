@@ -3,39 +3,28 @@ import { ChevronDown, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import type { Breakpoint, EditorNode, StyleValues } from "@/lib/builder-document";
 
 export function StyleInspectorSection({ title, children }: { title: string; children: ReactNode }) {
-  const [scrolled, setScrolled] = useState(false);
   const [expanded, setExpanded] = useState(true);
   const id = useId();
 
   return (
-    <ScrollArea
-      className="h-full [&_[data-slot=scroll-area-content]]:w-full"
-      viewportProps={{
-        onScroll: (event) => setScrolled(event.currentTarget.scrollTop > 0),
-        style: { scrollPaddingTop: "2.5rem" },
-      }}
-    >
-      <section className="@container min-h-full min-w-0">
+    <section className="@container min-w-0">
+      <h2 className="sticky top-0 z-10 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.08)]">
         <Button
           aria-controls={id}
           aria-expanded={expanded}
-          className={
-            "sticky top-0 z-10 h-10 w-full justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 transition-shadow hover:bg-white aria-expanded:bg-white " +
-            (scrolled ? "shadow-[0_4px_8px_rgba(24,24,27,0.12)]" : "shadow-none")
-          }
-          onClick={() => setExpanded(!expanded)}
+          className="h-10 w-full justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-50 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 aria-expanded:bg-white"
+          onClick={() => setExpanded((open) => !open)}
           variant="ghost"
         >
           {title}
           <ChevronDown aria-hidden="true" className={`size-3.5 text-zinc-500 ${expanded ? "" : "-rotate-90"}`} />
         </Button>
-        <div className="space-y-2 p-4" hidden={!expanded} id={id}>{children}</div>
-      </section>
-    </ScrollArea>
+      </h2>
+      <div className="space-y-2 p-4" hidden={!expanded} id={id}>{children}</div>
+    </section>
   );
 }
 

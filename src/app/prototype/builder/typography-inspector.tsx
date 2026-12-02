@@ -206,7 +206,7 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
   const color = styles.color;
   const alignment = styles.textAlign;
   return (
-    <StyleInspectorSection title="Typography">
+    <StyleInspectorSection title="Text">
       {field("fontFamily", "Font", <FontPicker id={fieldId("fontFamily")} value={styles.fontFamily}
         onChange={(value) => onChange({ fontFamily: value })} />, fieldId("fontFamily"))}
       {select("fontWeight", "Weight", [["400", "Regular"], ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"]])}

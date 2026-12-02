@@ -1,4 +1,4 @@
-import { openAdvanced } from "./inspector-controls";
+import { openAdvanced, scrollPastHeading, stylePanel } from "./inspector-controls";
 import { expect, test, type Page } from "@playwright/test";
 
 import { buildSection, sectionPresets } from "../src/lib/builder-presets";
@@ -294,9 +294,9 @@ test("Layout changes flex and grid flow while keeping child and Layer order", as
 
   await page.setViewportSize({ width: 1440, height: 760 });
   const layoutScroll = page.locator('[data-slot="scroll-area-viewport"]').filter({ has: heading });
-  await layoutScroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await expect(heading).toHaveCSS("position", "sticky");
-  await expect(heading).not.toHaveCSS("box-shadow", "none");
+  await scrollPastHeading(heading);
+  await expect(heading.locator("..")).toHaveCSS("position", "sticky");
+  await expect(heading.locator("..")).not.toHaveCSS("box-shadow", "none");
   await expect.poll(async () => {
     const [headerBox, scrollBox] = await Promise.all([heading.boundingBox(), layoutScroll.boundingBox()]);
     return Math.abs(headerBox!.y - scrollBox!.y);
@@ -479,7 +479,7 @@ test("Image Layout overrides fill the padded frame and reset to the wider breakp
 
   await page.getByText("Our approach", { exact: true }).click();
   await expect(page.getByRole("button", { name: "Layout", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Typography", exact: true })).toBeVisible();
+  await expect(stylePanel(page).getByRole("button", { name: "Text", exact: true })).toBeVisible();
 });
 
 test("Heading typography follows the active breakpoint, resets, and survives reload", async ({ page }) => {
@@ -546,7 +546,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   const section = page.locator('article [data-node-id][aria-label="Content + media"]');
   const copy = section.locator('[data-node-id][aria-label="Description"] p');
   const label = hero.locator('[data-node-id][aria-label="CTA button"] > span');
-  const typography = page.getByRole("button", { name: "Typography", exact: true });
+  const typography = stylePanel(page).getByRole("button", { name: "Text", exact: true });
   const field = (name: string) => page.getByRole("textbox", { name, exact: true });
   const option = (name: string) => page.getByRole("combobox", { name, exact: true });
   const selectLayer = async (node: ReturnType<Page["locator"]>, name: string) => {
@@ -568,7 +568,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   await option("Weight").selectOption("700");
   await option("Line spacing unit").selectOption("px");
   await field("Line spacing").fill("28");
-  await openAdvanced(page, "Typography");
+  await openAdvanced(page, "Text");
   await field("Letter spacing").fill("-1px");
   await field("Text color").fill("#275d38");
   const right = page.getByRole("button", { name: "Right", exact: true });
@@ -600,7 +600,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   await field("Custom style").fill("oblique 12deg");
   const tablet = page.getByRole("button", { name: "Tablet viewport" });
   await tablet.click();
-  await openAdvanced(page, "Typography");
+  await openAdvanced(page, "Text");
   await expect(field("Custom font family")).toHaveValue('"Custom Family", Georgia, serif');
   await expect(field("Custom weight")).toHaveValue("575");
   await expect(field("Custom style")).toHaveValue("oblique 12deg");
@@ -610,7 +610,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   await page.getByRole("button", { name: "Desktop viewport" }).click();
 
   await selectLayer(label.locator(".."), "CTA button");
-  await openAdvanced(page, "Typography");
+  await openAdvanced(page, "Text");
   await option("Decoration").selectOption("underline");
   await option("Capitalization").selectOption("uppercase");
   await option("Style").selectOption("italic");
@@ -627,16 +627,16 @@ test("Text and Button typography updates owned preview text and the heading stay
   await expect(label).toHaveCSS("white-space", "normal");
   await expect(copy).toHaveCSS("text-transform", "none");
 
-  const scroll = page.locator('[data-slot="scroll-area-viewport"]').filter({ has: typography });
+  const scroll = stylePanel(page).locator('[data-slot="scroll-area-viewport"]');
   const divider = page.locator('#inspector').locator('xpath=preceding-sibling::*[@role="separator"][1]');
   await divider.focus();
   for (let step = 0; step < 5; step++) await divider.press("ArrowRight");
   await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBeLessThanOrEqual(241);
   await expect.poll(() => scroll.evaluate((viewport) => viewport.scrollWidth - viewport.clientWidth)).toBe(0);
-  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await expect(typography).toHaveCSS("position", "sticky");
+  await scrollPastHeading(typography);
+  await expect(typography.locator("..")).toHaveCSS("position", "sticky");
   await expect(typography).toHaveCSS("background-color", "rgb(255, 255, 255)");
-  await expect(typography).not.toHaveCSS("box-shadow", "none");
+  await expect(typography.locator("..")).not.toHaveCSS("box-shadow", "none");
   await expect.poll(async () => {
     const [header, viewport] = await Promise.all([typography.boundingBox(), scroll.boundingBox()]);
     return Math.abs(header!.y - viewport!.y);
@@ -666,7 +666,7 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
 
   await section.getByRole("button", { name: "Description", exact: true }).click();
   await expect(inspector).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Typography", exact: true })).toBeVisible();
+  await expect(stylePanel(page).getByRole("button", { name: "Text", exact: true })).toBeVisible();
   const sectionId = await section.getAttribute("data-node-id");
   await page.locator(`[data-layer-node-id="${sectionId}"]`).getByRole("button", { name: "Content + media", exact: true }).click();
   await expect(page.getByRole("group", { name: "Image fit", exact: true })).toHaveCount(0);
@@ -730,9 +730,9 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   for (let step = 0; step < 5; step++) await divider.press("ArrowRight");
   await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBeLessThanOrEqual(241);
   await expect.poll(() => scroll.evaluate((viewport) => viewport.scrollWidth - viewport.clientWidth)).toBe(0);
-  await scroll.evaluate((element) => { element.scrollTop = element.scrollHeight; });
-  await expect(inspector).toHaveCSS("position", "sticky");
-  await expect(inspector).not.toHaveCSS("box-shadow", "none");
+  await scrollPastHeading(inspector);
+  await expect(inspector.locator("..")).toHaveCSS("position", "sticky");
+  await expect(inspector.locator("..")).not.toHaveCSS("box-shadow", "none");
   await expect.poll(async () => {
     const [header, viewport] = await Promise.all([inspector.boundingBox(), scroll.boundingBox()]);
     return Math.abs(header!.y - viewport!.y);

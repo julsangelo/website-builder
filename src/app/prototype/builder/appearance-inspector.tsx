@@ -186,7 +186,7 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
     input?.focus();
   }
 
-  return (
+  const surface = (
     <StyleInspectorSection title="Appearance">
       {field("backgroundColor", "Fill color", (fieldId) => (
         <div className="space-y-1">
@@ -282,26 +282,6 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
           {!shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
         </>
       ), false)}
-      {node.type === "image" && (
-        <>
-          {field("objectFit", "Image fit", () => (
-            <>
-              <InspectorChoices label="Image fit options" value={fit} options={imageFits.map((option) => ({
-                ...option,
-                icon: <span aria-hidden="true" className="relative flex h-3 w-4 items-center justify-center overflow-hidden rounded-sm border">
-                  <span className={option.value === "cover" ? "h-full w-full bg-current" : option.value === "contain" ? "h-1.5 w-3 bg-current" : "size-1.5 bg-current"} />
-                </span>,
-              }))} onChange={(value) => {
-                const option = imageFits.find((option) => option.value === value);
-                if (option) onChange({ objectFit: option.value });
-              }} />
-              <p className="text-xs text-zinc-600">{imageFits.find((option) => option.value === fit)?.hint ?? "Custom fit. See Advanced."}</p>
-            </>
-          ), false)}
-          {field("objectPosition", "Image position", (fieldId) => select(fieldId, position, imagePositions,
-            (objectPosition) => onChange({ objectPosition })))}
-        </>
-      )}
       <AdvancedControls>
         {cssValue("backgroundColor", "Exact fill color", "Enter a color such as #275d38, plum, or transparent.")}
         {cssValue("backgroundImage", "Background image URL", "Enter an HTTP(S) URL, a path starting with /, or none.", normalizeBackgroundImage)}
@@ -324,5 +304,31 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
         )}
       </AdvancedControls>
     </StyleInspectorSection>
+  );
+
+  return (
+    <>
+      {node.type === "image" && (
+        <StyleInspectorSection title="Framing">
+          {field("objectFit", "Image fit", () => (
+            <>
+              <InspectorChoices label="Image fit options" value={fit} options={imageFits.map((option) => ({
+                ...option,
+                icon: <span aria-hidden="true" className="relative flex h-3 w-4 items-center justify-center overflow-hidden rounded-sm border">
+                  <span className={option.value === "cover" ? "h-full w-full bg-current" : option.value === "contain" ? "h-1.5 w-3 bg-current" : "size-1.5 bg-current"} />
+                </span>,
+              }))} onChange={(value) => {
+                const option = imageFits.find((option) => option.value === value);
+                if (option) onChange({ objectFit: option.value });
+              }} />
+              <p className="text-xs text-zinc-600">{imageFits.find((option) => option.value === fit)?.hint ?? "Custom fit. See Advanced."}</p>
+            </>
+          ), false)}
+          {field("objectPosition", "Image position", (fieldId) => select(fieldId, position, imagePositions,
+            (objectPosition) => onChange({ objectPosition })))}
+        </StyleInspectorSection>
+      )}
+      {surface}
+    </>
   );
 }
