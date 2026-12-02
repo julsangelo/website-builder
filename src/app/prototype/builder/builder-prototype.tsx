@@ -1262,21 +1262,22 @@ function CanvasToolbar({
   }
 
   const viewportButtons = [
-    { kind: "desktop", label: "Desktop viewport", icon: Monitor },
-    { kind: "tablet", label: "Tablet viewport", icon: Tablet },
-    { kind: "mobile", label: "Mobile viewport", icon: Smartphone },
+    { kind: "desktop", icon: Monitor },
+    { kind: "tablet", icon: Tablet },
+    { kind: "mobile", icon: Smartphone },
   ] as const;
 
   return (
     <div className="relative flex h-12 shrink-0 items-center justify-between border-b border-zinc-200 bg-white px-4 text-xs">
       {pageMenu ?? <div className="flex min-w-0 items-center gap-1.5 text-zinc-600"><PageIcon className="size-3.5 shrink-0" /> <span className="truncate">{page?.name ?? "No page selected"}</span> <ChevronDown className="size-3 shrink-0" /></div>}
       <div className="flex items-center gap-1 rounded-md bg-zinc-50 p-1">
-        {viewportButtons.map(({ kind, label, icon: ViewportIcon }) => {
+        {viewportButtons.map(({ kind, icon: ViewportIcon }) => {
           const active = viewport.kind === kind;
+          const name = canvasViewportPresets[kind].label;
           return (
             <Tooltip key={kind}>
               <TooltipTrigger
-                aria-label={label}
+                aria-label={`${name} viewport`}
                 aria-pressed={active}
                 className={
                   "size-7 " +
@@ -1284,13 +1285,14 @@ function CanvasToolbar({
                     ? "bg-orange-100 text-orange-600 hover:bg-orange-100 hover:text-orange-600"
                     : "text-zinc-500 hover:text-zinc-900")
                 }
+                delay={400}
                 onClick={() => choosePreset(kind)}
                 render={<Button size="icon-sm" variant="ghost" />}
                 type="button"
               >
                 <ViewportIcon aria-hidden="true" className="size-3.5" />
               </TooltipTrigger>
-              <TooltipContent side="bottom">{label}</TooltipContent>
+              <TooltipContent side="bottom">{name}</TooltipContent>
             </Tooltip>
           );
         })}
@@ -1653,6 +1655,33 @@ function InspectorSection({ title, children }: { title: string; children: ReactN
   return <section className="space-y-3 border-b border-zinc-200 p-4"><h2 className="text-xs font-semibold">{title}</h2>{children}</section>;
 }
 
+function StyleLayerName({ name }: { name: string }) {
+  const nameRef = useRef<HTMLSpanElement>(null);
+  const [truncated, setTruncated] = useState(false);
+
+  useEffect(() => {
+    const label = nameRef.current;
+    if (!label) return;
+
+    const observer = new ResizeObserver(() => setTruncated(label.scrollWidth > label.clientWidth));
+    observer.observe(label);
+    return () => observer.disconnect();
+  }, [name]);
+
+  return (
+    <Tooltip disabled={!truncated}>
+      <TooltipTrigger
+        className="min-w-0 truncate rounded-sm font-medium text-zinc-950 focus-visible:outline-2 focus-visible:outline-orange-500"
+        render={<span ref={nameRef} />}
+        tabIndex={truncated ? 0 : undefined}
+      >
+        {name}
+      </TooltipTrigger>
+      <TooltipContent align="end" className="wrap-anywhere" side="bottom">{name}</TooltipContent>
+    </Tooltip>
+  );
+}
+
 function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint: Breakpoint }) {
   const { page, selectedNode: node } = actions;
   const [tab, setTab] = useState("style");
@@ -1690,7 +1719,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
           {node && (
             <div className="shrink-0 border-b border-zinc-200 px-4 py-2">
               <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
-                <span className="truncate font-medium text-zinc-950" title={layerName}>{layerName}</span>
+                <StyleLayerName key={selectionKey} name={layerName} />
                 <span className="shrink-0 text-zinc-600">{" · "}{device}</span>
               </p>
               {hiddenNode && (

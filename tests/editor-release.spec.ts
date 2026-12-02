@@ -134,7 +134,7 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     const styles = async () => Object.fromEntries(Object.entries((await stored(page)).document.pages[0].nodes)
       .map(([id, node]) => [id, node.styles]));
     const original = await styles();
-    const nameLine = (name: string) => panel.getByTitle(name).locator("..");
+    const nameLine = (name: string) => panel.getByText(name, { exact: true }).locator("..");
     if (inspector === "minimum") {
       await page.locator("#inspector").locator('xpath=preceding-sibling::*[@role="separator"][1]').press("End");
       await expect.poll(() => panel.evaluate((el) => el.clientWidth)).toBe(240);
@@ -389,19 +389,81 @@ for (const width of [297, 240]) {
   });
 }
 
-test("canvas breakpoint icons identify their device on hover and keyboard focus", async ({ page }) => {
-  const { studio } = fixture();
-  await openEditor(page, [studio]);
-  const tablet = button(page, "Tablet viewport");
-  await tablet.hover();
-  await expect(page.getByRole("tooltip", { name: "Tablet viewport" })).toBeVisible();
-  await tablet.press("Tab");
-  const mobile = button(page, "Mobile viewport");
-  await expect(mobile).toBeFocused();
-  await expect(page.getByRole("tooltip", { name: "Mobile viewport" })).toBeVisible();
-  await page.keyboard.press("Enter");
-  await expect(mobile).toHaveAttribute("aria-pressed", "true");
-});
+for (const width of [297, 240]) {
+  test(`device and layer tooltips work at a ${width}px inspector width`, async ({ page }) => {
+    const { studio } = fixture();
+    const heading = Object.values(studio.nodes).find((node) => node.type === "heading")!;
+    const headingName = "Nested heading for the layout walkthrough";
+    heading.metadata = { ...heading.metadata, label: headingName };
+    const otherName = "Another nested heading with a different full name";
+    const other = createBlock("second-heading", "heading");
+    other.metadata = { label: otherName };
+    other.parentId = heading.parentId;
+    studio.nodes[other.id] = other;
+    studio.nodes[heading.parentId!].childIds.push(other.id);
+    await openEditor(page, [studio]);
+    await resizeInspector(page, width);
+
+    const style = stylePanel(page);
+    const previewHeading = preview(page, heading.id);
+    await previewHeading.press("Enter");
+    const activeDevice = (name: string) => style.getByText(`· ${name}`, { exact: true });
+    const tooltip = (name: string) => page.getByRole("tooltip", { name, exact: true });
+    const desktop = button(page, "Desktop viewport");
+    const mobile = button(page, "Mobile viewport");
+    for (const name of viewports) {
+      await button(page, `${name} viewport`).hover();
+      await expect(tooltip(name)).toBeVisible();
+      await expect(desktop).toHaveAttribute("aria-pressed", "true");
+    }
+    await page.mouse.move(0, 0);
+    await expect(tooltip("Mobile")).toBeHidden();
+    const tablet = button(page, "Tablet viewport");
+    await tablet.press("Shift+Tab");
+    await expect(desktop).toBeFocused();
+    await expect(tooltip("Desktop")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(tablet).toBeFocused();
+    await expect(tooltip("Tablet")).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(mobile).toBeFocused();
+    await expect(tooltip("Mobile")).toBeVisible();
+    await expect(mobile).toHaveAttribute("aria-pressed", "false");
+    await expect(mobile).not.toHaveCSS("box-shadow", "none");
+    await expect(activeDevice("Desktop")).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(tooltip("Mobile")).toBeHidden();
+    await expect(mobile).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(mobile).toHaveAttribute("aria-pressed", "true");
+    await expect(activeDevice("Mobile")).toBeInViewport();
+
+    const label = style.getByText(headingName, { exact: true });
+    await expect(label).toHaveAttribute("tabindex", "0");
+    expect(await label.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+    await label.hover();
+    await expect(tooltip(headingName)).toBeInViewport({ ratio: 1 });
+    await expect(activeDevice("Mobile")).toBeInViewport();
+    await page.mouse.move(0, 0);
+    await expect(tooltip(headingName)).toBeHidden();
+    await style.press("Tab");
+    await expect(label).toBeFocused();
+    await expect(label).toHaveCSS("outline-width", "2px");
+    await expect(tooltip(headingName)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(tooltip(headingName)).toBeHidden();
+    await expect(label).toBeFocused();
+
+    await button(row(page, other.id), otherName).click();
+    await style.getByText(otherName, { exact: true }).hover();
+    await expect(tooltip(otherName)).toBeVisible();
+    await expect(tooltip(headingName)).toBeHidden();
+    await expect(activeDevice("Mobile")).toBeInViewport();
+    for (const area of [style, style.locator('[data-slot="scroll-area-viewport"]')]) {
+      expect(await area.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+    }
+  });
+}
 
 test("a saved Style page preserves custom values and records one undo step per gesture", async ({ page }) => {
   const { studio } = fixture(["hero"]);
@@ -1074,7 +1136,8 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   const style = page.getByRole("tabpanel", { name: "Style" });
   const empty = style.getByText("Select an element on the canvas or in Layers to edit its style.");
   const viewport = style.locator('[data-slot="scroll-area-viewport"]');
-  const context = style.getByTitle(name).locator("..");
+  const layerName = style.getByText(name, { exact: true });
+  const context = layerName.locator("..");
   const headings = style.getByRole("heading", { level: 2 });
   await expect(empty).toBeVisible();
   await preview(page, heading.id).press("Enter");
@@ -1086,7 +1149,7 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await handle.press("End");
   await expect.poll(async () => Math.round((await style.boundingBox())!.width)).toBe(240);
   await expect(viewport).toHaveCount(1);
-  expect(await style.getByTitle(name).evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+  expect(await layerName.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(style.getByText("· Desktop", { exact: true })).toBeInViewport();
   expect(await viewport.evaluate((el) => el.scrollWidth)).toBe(await viewport.evaluate((el) => el.clientWidth));
 
