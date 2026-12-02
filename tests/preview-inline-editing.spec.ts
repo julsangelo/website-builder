@@ -643,6 +643,19 @@ test("Text and Button typography updates owned preview text and the heading stay
   }).toBeLessThan(2);
 });
 
+test("a font can be picked by pointer inside the compact Inspector", async ({ page }) => {
+  const heading = page.locator('article [aria-label="Heading"]').first();
+  const id = await heading.getAttribute("data-node-id");
+  await page.locator(`[data-layer-node-id="${id}"] [data-layer-select]`).click();
+  await page.setViewportSize({ width: 320, height: 700 });
+  await page.getByRole("button", { name: "Open Inspector" }).press("Enter");
+  const font = page.getByRole("combobox", { name: "Font", exact: true });
+  await font.fill("Geor");
+  await page.getByRole("option", { name: "Georgia" }).click();
+  await expect(font).toHaveValue("Georgia");
+  await expect(heading.locator(":is(h1,h2,h3,h4,h5,h6)")).toHaveCSS("font-family", "Georgia, serif");
+});
+
 test("Appearance styles the visible Section, Card, and Button surfaces and stays hidden for plain Text", async ({ page }) => {
   const node = (label: string) => page.locator(`article [data-node-id][aria-label="${label}"]`);
   const section = node("Content + media");

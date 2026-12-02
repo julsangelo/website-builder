@@ -81,7 +81,7 @@ function FontPicker({ id, value, onChange }: {
           </Combobox.Trigger>
         </div>
         <Combobox.Portal>
-          <Combobox.Positioner sideOffset={4} className="z-50">
+          <Combobox.Positioner sideOffset={4} className="z-[75]">
             <Combobox.Popup className="max-h-56 w-[var(--anchor-width)] overflow-auto rounded-lg border bg-white p-1 text-xs shadow-md">
               <Combobox.Empty className="p-2">No matching fonts</Combobox.Empty>
               <Combobox.List>

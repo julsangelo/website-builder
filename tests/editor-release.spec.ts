@@ -516,6 +516,9 @@ test("deep Layers rows keep aligned actions and readable names in a narrow panel
   await page.keyboard.press("Escape");
 
   const scrollTop = await viewport.evaluate((element) => element.scrollTop);
+  const expandedRows = () => viewport.locator('button[aria-expanded="true"]').evaluateAll((buttons) =>
+    buttons.map((button) => button.getAttribute("aria-label")));
+  const expandedBeforeResize = await expandedRows();
   await resizePanel(24);
   expect(Math.round((await viewport.boundingBox())!.width)).toBe(224);
   expect(await viewport.evaluate((element) => element.scrollTop)).toBe(scrollTop);
@@ -523,6 +526,8 @@ test("deep Layers rows keep aligned actions and readable names in a narrow panel
   await expect(button(root, `Collapse ${labelAt(0)}`)).toHaveAttribute("aria-expanded", "true");
   await checkRows();
 
+  expect(await expandedRows()).toEqual(expandedBeforeResize);
+  expect((await stored(page)).document.pages[0]).toEqual(studio);
   await move.click();
   await expect(page.getByRole("dialog", { name: `Move ${labelAt(10)}` })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -637,6 +642,11 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   for (const viewport of await panel.locator('[data-slot="scroll-area-viewport"]').all()) {
     expect(await viewport.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   }
+  const layoutViewport = layout.locator('xpath=ancestor::div[@data-slot="scroll-area-viewport"]');
+  await layoutViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
+  const heading = button(layout, "Layout");
+  await expect(heading).not.toHaveCSS("box-shadow", "none");
+  expect(Math.abs((await heading.boundingBox())!.y - (await layoutViewport.boundingBox())!.y)).toBeLessThan(2);
   await advanced.locator("summary").click();
   await button(page, "Tablet viewport").click();
   await button(page, "Mobile viewport").click();
@@ -651,8 +661,11 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   await button(page, "Desktop viewport").click();
   await choice("Column presets", "2").click();
   await expect(field(page, "Column count")).toHaveValue("2");
+  const beforeInvalidCount = (await stored(page)).document;
   await field(page, "Column count").fill("0");
   await expect(field(page, "Column count")).toHaveAttribute("aria-invalid", "true");
+  await expect(field(page, "Column count")).toHaveAccessibleDescription("Enter a whole number from 1 to 1000.");
+  expect((await stored(page)).document).toEqual(beforeInvalidCount);
   await field(page, "Column count").press("Escape");
   await expect(field(page, "Column count")).toHaveValue("2");
   await choice("Arrangement", "Vertical").click();
