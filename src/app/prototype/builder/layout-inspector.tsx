@@ -259,8 +259,8 @@ function columnCount(tracks?: string | number) {
 }
 
 type Property = keyof StyleValues;
-export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
-  breakpoint: Breakpoint; node: EditorNode; page: PageDocument; onChange: (styles: StyleValues) => void;
+export function LayoutInspector({ breakpoint, node, layerName, page, onChange, onReset }: {
+  breakpoint: Breakpoint; node: EditorNode; layerName: string; page: PageDocument; onChange: (styles: StyleValues) => void;
   onReset: (property: Property | readonly Property[]) => void;
 }) {
   const id = useId();
@@ -332,6 +332,10 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
     </>);
   }
   const setCount = (next: string) => onChange({ gridTemplateColumns: `repeat(${next}, minmax(0, 1fr))` });
+  const paddingField = field(["padding"], "Inner spacing (padding)", <>
+    <p className="text-xs wrap-anywhere text-zinc-600">Inside {layerName}</p>
+    <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />
+  </>);
   return <StyleInspectorSection title="Layout">
     {arrangeable && field(["display", "flexDirection"], "Arrange children", <>
       <InspectorChoices label="Arrangement" diagramColumns={4} value={mode} onChange={(next) =>
@@ -349,18 +353,19 @@ export function LayoutInspector({ breakpoint, node, page, onChange, onReset }: {
       <InspectorNumber label="Column count" value={count} placeholder={style.gridTemplateColumns ? "Custom" : "Automatic"} onChange={setCount} count />
       {!count && style.gridTemplateColumns && style.gridTemplateColumns !== "none" && <CustomValue value={style.gridTemplateColumns} />}
     </>)}
+    {(flex || grid) && <>
+      {alignment("alignItems", flex && direction.startsWith("column"))}
+      {alignment("justifyContent", grid || direction.startsWith("row"))}
+    </>}
     {(flex || grid) && field(["gap"], "Gap",
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1">
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
         <GapField id={id + "gap-amount"} value={gap.value} onChange={(gap) => onChange({ gap })} />
       </div>, id + "gap-amount")}
-    {(flex || grid) && <>
-      {alignment("alignItems", flex && direction.startsWith("column"))}
-      {alignment("justifyContent", grid || direction.startsWith("row"))}
-    </>}
     {visible && display !== "contents" && <>
+      {arrangeable && paddingField}
       {display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
-      {field(["padding"], "Inner spacing (padding)", <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />)}
+      {!arrangeable && paddingField}
       {field(["margin"], "Outer spacing (margin)", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
     </>}
     <AdvancedControls>

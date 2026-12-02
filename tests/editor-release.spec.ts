@@ -8,7 +8,7 @@ import { editorStorageKey, emptyDocument } from "../src/lib/builder-storage";
 const preview = (page: Page, id: string) => page.locator(`article [data-node-id="${id}"]`);
 const row = (page: Page, id: string) => page.locator(`[data-layer-node-id="${id}"]`);
 const button = (page: Page | Locator, name: string) => page.getByRole("button", { name, exact: true });
-const field = (page: Page, name: string) => page.getByRole("textbox", { name, exact: true });
+const field = (page: Page | Locator, name: string) => page.getByRole("textbox", { name, exact: true });
 const savedStatus = (page: Page) => page.getByRole("status").filter({ hasText: /^All changes saved$/ });
 
 function fixture(presets = ["hero", "content-media"], extraCount = 0) {
@@ -45,6 +45,27 @@ async function stored(page: Page) {
     document: SiteDocument;
     selectedPageId: string;
   }, editorStorageKey);
+}
+
+async function resizeInspector(page: Page, width: number) {
+  const panel = page.locator("#inspector");
+  const divider = panel.locator('xpath=preceding-sibling::*[@role="separator"][1]');
+  const panelWidth = () => panel.evaluate((element) => element.clientWidth);
+  if (width === 240) {
+    await divider.press("End");
+  } else {
+    const bounds = (await divider.boundingBox())!;
+    const x = bounds.x + bounds.width / 2;
+    const y = bounds.y + bounds.height / 2;
+    const delta = (await panelWidth()) - width;
+    if (delta) {
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + delta, y);
+      await page.mouse.up();
+    }
+  }
+  await expect.poll(panelWidth).toBe(width);
 }
 
 async function dragOver(page: Page, source: Locator, target: Locator, targetFraction = 0.5) {
@@ -155,8 +176,8 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     await gap.pressSequentially("16px");
     await gap.press("Tab");
     const padding = field(page, "Padding all sides");
-    await padding.scrollIntoViewIfNeeded();
-    expect(await scroll.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    if (compact) await padding.scrollIntoViewIfNeeded();
+    await expect(padding).toBeInViewport();
     await padding.fill("24");
     await padding.press("Enter");
     await expectNoOverflow();
@@ -205,6 +226,91 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
 }
 
 for (const width of [297, 240]) {
+  test(`padding identifies and edits only the selected layer at ${width}px`, async ({ page }) => {
+    const { studio } = fixture([]);
+    const card = createBlock("padding-card", "box");
+    card.metadata = { label: "Card", appearance: "preset-card" };
+    card.styles.base = { display: "flex", gap: "8px", padding: "12px" };
+    const first = createBlock("padding-first", "button", { buttonLabel: "First action" });
+    const second = createBlock("padding-second", "button", { buttonLabel: "Second action" });
+    const longName = "SecondaryAction".repeat(6);
+    second.metadata = { label: longName };
+    first.styles.base.padding = "4px";
+    second.styles.base.padding = "6px";
+    card.childIds = [first.id, second.id];
+    first.parentId = second.parentId = card.id;
+    studio.rootIds = [card.id];
+    studio.nodes = { [card.id]: card, [first.id]: first, [second.id]: second };
+    await openEditor(page, [studio]);
+    await resizeInspector(page, width);
+
+    const panel = stylePanel(page);
+    const padding = panel.getByRole("group", { name: "Inner spacing (padding)", exact: true });
+    const allSides = field(padding, "Padding all sides");
+    const cardFrame = preview(page, card.id);
+    const firstFrame = preview(page, first.id);
+    const secondFrame = preview(page, second.id);
+    const scroll = panel.locator('[data-slot="scroll-area-viewport"]');
+    const expectNoOverflow = async () => {
+      await expect.poll(() => scroll.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
+    };
+
+    await firstFrame.getByText("First action", { exact: true }).click();
+    await expect(padding.getByText("Inside Button", { exact: true })).toBeVisible();
+    await allSides.fill("10");
+    await allSides.press("Enter");
+    await expect(firstFrame).toHaveCSS("padding", "10px");
+    await expect(cardFrame).toHaveCSS("padding", "12px");
+    await expectNoOverflow();
+
+    await button(row(page, card.id), "Card").press("Enter");
+    await expect(padding.getByText("Inside Card", { exact: true })).toBeVisible();
+    const gap = panel.getByRole("group", { name: "Gap", exact: true });
+    await expect(gap.locator("xpath=following-sibling::*[1]")).toHaveAttribute("aria-label", "Inner spacing (padding)");
+    await expect(padding.locator("xpath=following-sibling::*[1]")).toHaveAttribute("aria-label", "Width");
+    await expect(padding.locator("xpath=following-sibling::*[2]")).toHaveAttribute("aria-label", "Height");
+    await expect(gap.locator("[data-gap-diagram]")).toBeVisible();
+    const gapAmount = field(gap, "Gap amount");
+    await gapAmount.press("ControlOrMeta+A");
+    await gapAmount.pressSequentially("16px");
+    await expect(cardFrame).toHaveCSS("column-gap", "16px");
+    await gapAmount.press("Tab");
+    await expect(gap.getByRole("combobox", { name: "Gap amount unit" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(restoreStyle(panel, "Inner spacing (padding)")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(button(padding, "Unlink padding sides")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(allSides).toBeFocused();
+    await expect(allSides).toBeInViewport();
+    await page.keyboard.press("ControlOrMeta+A");
+    await page.keyboard.type("24");
+    await expect(cardFrame).toHaveCSS("padding", "24px");
+    await expect(firstFrame).toHaveCSS("padding", "10px");
+    await expect(secondFrame).toHaveCSS("padding", "6px");
+
+    await allSides.press("Shift+Tab");
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await expect(field(padding, "Padding top")).toBeFocused();
+    await field(padding, "Padding bottom").fill("28");
+    await expect(cardFrame).toHaveCSS("padding-bottom", "28px");
+    await expect(cardFrame).toHaveCSS("padding-top", "24px");
+    await expectNoOverflow();
+    await button(padding, "Link padding sides").press("Space");
+    await expect(cardFrame).toHaveCSS("padding", "24px");
+
+    await button(row(page, second.id), longName).press("Enter");
+    const longCue = padding.getByText(`Inside ${longName}`, { exact: true });
+    await longCue.scrollIntoViewIfNeeded();
+    await expect(longCue).toBeInViewport();
+    await expectNoOverflow();
+    const saved = (await stored(page)).document.pages[0].nodes;
+    expect(saved[card.id].styles.base).toMatchObject({ gap: "16px", padding: "24px" });
+    expect(saved[first.id].styles.base.padding).toBe("10px");
+    expect(saved[second.id].styles.base.padding).toBe("6px");
+  });
+
   test(`Gap accepts explicit units and preserves history at ${width}px`, async ({ page }) => {
     const { studio } = fixture([]);
     const card = createBlock("gap-card", "box");
@@ -219,23 +325,7 @@ for (const width of [297, 240]) {
     await openEditor(page, [studio]);
 
     const panel = page.locator("#inspector");
-    const divider = panel.locator('xpath=preceding-sibling::*[@role="separator"][1]');
-    const panelWidth = () => panel.evaluate((element) => element.clientWidth);
-    if (width === 240) {
-      await divider.press("End");
-    } else {
-      const bounds = (await divider.boundingBox())!;
-      const x = bounds.x + bounds.width / 2;
-      const y = bounds.y + bounds.height / 2;
-      const delta = (await panelWidth()) - width;
-      if (delta) {
-        await page.mouse.move(x, y);
-        await page.mouse.down();
-        await page.mouse.move(x + delta, y);
-        await page.mouse.up();
-      }
-    }
-    await expect.poll(panelWidth).toBe(width);
+    await resizeInspector(page, width);
 
     const selectCard = () => button(row(page, card.id), "Gap card").press("Enter");
     await selectCard();
