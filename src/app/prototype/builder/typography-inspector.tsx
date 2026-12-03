@@ -8,7 +8,6 @@ import {
 } from "@/lib/builder-document";
 import { Combobox } from "@base-ui/react/combobox";
 import { AlignCenter, AlignJustify, AlignLeft, AlignRight, ChevronDown } from "lucide-react";
-import { Button } from "@/components/ui/button";
 import {
   AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection,
 } from "./style-inspector-controls";
@@ -136,23 +135,18 @@ function TypographyMeasure({ label, value, onChange, lineSpacing }: {
 
   return (
     <div className="space-y-1">
-      <div className="flex min-w-0 items-start gap-1">
-        <InspectorNumber label={label} value={amount} placeholder={cssValue && !amount ? "Custom" : "Default"}
+      <div className="flex min-w-0 items-start rounded-lg border border-input bg-zinc-50 focus-within:border-ring">
+        <InspectorNumber label={label} value={amount} onStep={stepValue} placeholder={cssValue && !amount ? "Custom" : "Default"}
           onChange={(number) => onChange(number + unit)} />
-        <select aria-label={label + " unit"} className={selectClass + " w-14 shrink-0"} value={unit}
+        <select aria-label={label + " unit"} className="h-8 w-12 shrink-0 rounded-r-lg bg-transparent text-xs text-zinc-600 focus-visible:outline-ring" value={unit}
           onChange={(event) => {
             setPreferredUnit(event.target.value);
             if (amount !== "") onChange(amount + event.target.value);
           }}>
           {units.map(([value, name]) => <option key={value} value={value}>{name}</option>)}
         </select>
-        <Button size="icon-sm" variant="outline" className="h-8 shrink-0" aria-label={"Decrease " + label.toLowerCase()}
-          onClick={() => stepValue(-1)}>−</Button>
-        <Button size="icon-sm" variant="outline" className="h-8 shrink-0" aria-label={"Increase " + label.toLowerCase()}
-          onClick={() => stepValue(1)}>+</Button>
       </div>
       {cssValue && !amount && <p className="wrap-anywhere text-xs text-zinc-500">{cssValue}</p>}
-      {lineSpacing && <p className="text-xs text-zinc-500">Space between lines. Use × for a multiple of the text size.</p>}
     </div>
   );
 }
@@ -186,7 +180,7 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
 
   function field(property: TypographyProperty, label: string, children: ReactNode, controlId?: string) {
     return (
-      <InspectorField key={property} id={controlId} label={label} properties={[property]} node={node}
+      <InspectorField key={property} inline={property === "fontSize" || property === "lineHeight" || property === "fontWeight"} id={controlId} label={label} properties={[property]} node={node}
         breakpoint={breakpoint} onReset={() => onReset(property)}>
         {children}
       </InspectorField>
@@ -248,6 +242,7 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
       </>)}
       {field("lineHeight", "Line spacing", <TypographyMeasure label="Line spacing" value={styles.lineHeight}
         onChange={(value) => onChange({ lineHeight: value })} lineSpacing />)}
+      <p className="text-[11px] text-zinc-500">Use × for a multiple of the text size.</p>
       <AdvancedControls>
         {field("letterSpacing", "Letter spacing", raw("letterSpacing", "Enter a length such as -0.02em or 1px."),
           fieldId("letterSpacing"))}

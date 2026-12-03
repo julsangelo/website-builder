@@ -77,7 +77,7 @@ function LayoutDiagram({ arrangement, columns = 2, direction, property, value }:
 
 function GapDiagram({ vertical }: { vertical: boolean }) {
   return <span aria-hidden="true" data-gap-diagram={vertical ? "vertical" : "horizontal"}
-    className={`flex h-8 w-12 shrink-0 items-center justify-center text-zinc-600 ${vertical ? "flex-col" : ""}`}>
+    className={`flex h-8 w-6 shrink-0 items-center justify-center text-zinc-600 ${vertical ? "flex-col" : ""}`}>
     <ExampleChild />
     <span className={vertical ? "h-2 w-2 border-y border-orange-500 bg-orange-100" : "h-2 w-3 border-x border-orange-500 bg-orange-100"} />
     <ExampleChild second />
@@ -278,7 +278,7 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const columns = !style.gridTemplateColumns || style.gridTemplateColumns === "none" ? 1 : Math.min(Number(count) || 2, 3);
   const arrangement = grid ? "grid" : direction.startsWith("column") ? "column" : "row";
   const field = (properties: Property[], label: string, body: ReactNode, fieldId?: string) =>
-    <InspectorField key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
+    <InspectorField inline={properties.length === 1 && properties[0] === "gap"} key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
       properties={properties} onReset={() => onReset(properties)}>{body}</InspectorField>;
   function raw(property: Property, label: string, hint: string, fallback?: string, common = false) {
     const fieldId = id + property;

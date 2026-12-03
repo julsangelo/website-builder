@@ -90,13 +90,14 @@ function propertyLabel(property: keyof StyleValues) {
   return property[0].toUpperCase() + property.slice(1).replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
 }
 
-export function InspectorField({ label, id, node, breakpoint, properties, rendererDefault, onReset, children }: {
+export function InspectorField({ label, id, node, breakpoint, properties, rendererDefault, inline = false, onReset, children }: {
   label: string;
   id?: string;
   node: EditorNode;
   breakpoint: Breakpoint;
   properties: readonly (keyof StyleValues)[];
   rendererDefault?: string;
+  inline?: boolean;
   onReset: () => void;
   children: ReactNode;
 }) {
@@ -118,14 +119,14 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
   }
 
   return (
-    <div className="min-w-0 space-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring" role="group" aria-label={label} tabIndex={-1}>
-      <div className="flex min-h-5 flex-wrap items-center gap-x-2 text-[11px]">
-        <label htmlFor={id} className="font-medium text-zinc-700">{label}</label>
-        <div className="ml-auto flex items-center gap-1">
-          {mixed ? <span className="text-zinc-600">Mixed sources</span> :
-            <span className={values[0].current.source === "default" ? "text-zinc-500" : "font-medium text-zinc-700"}>
-              {sourceLabel(values[0].current.source)}
-            </span>}
+    <div className={`min-w-0 items-center gap-x-2 gap-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring ${inline
+      ? "grid grid-cols-[auto_minmax(0,8rem)] justify-between"
+      : "flex flex-wrap"}`} role="group" aria-label={label} tabIndex={-1}>
+      <label htmlFor={id} className="col-start-1 row-start-1 text-xs font-medium text-zinc-800">{label}</label>
+      {(mixed || values[0].current.source !== "default") && (
+        <div className={`ml-auto flex items-center gap-x-1 text-[10px] leading-tight text-zinc-600 ${inline
+          ? "col-span-full row-start-2" : ""}`}>
+          <span>{mixed ? "Mixed sources" : sourceLabel(values[0].current.source)}</span>
           {resetLabel && (
             <Tooltip>
               <TooltipTrigger aria-label={resetLabel} className="size-6 text-zinc-600 hover:text-orange-600"
@@ -142,13 +143,13 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
             </Tooltip>
           )}
         </div>
-      </div>
-      {mixed && <ul className="text-[11px] text-zinc-600">
+      )}
+      {mixed && <ul className="w-full text-[11px] text-zinc-600">
         {values.map(({ property, current }) => <li key={property}>
           {propertyLabel(property)} · {sourceLabel(current.source)}
         </li>)}
       </ul>}
-      {children}
+      <div className={inline ? "col-start-2 row-start-1 min-w-0" : "w-full min-w-0 space-y-1"}>{children}</div>
     </div>
   );
 }
@@ -177,7 +178,7 @@ export function InspectorChoices({ label, options, value, onChange, diagramColum
   </div>;
 }
 
-export function InspectorNumber({ label, value, onChange, signed = false, count = false, max, placeholder }: {
+export function InspectorNumber({ label, value, onChange, signed = false, count = false, max, placeholder, onStep }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
@@ -185,16 +186,23 @@ export function InspectorNumber({ label, value, onChange, signed = false, count 
   count?: boolean;
   max?: number;
   placeholder?: string;
+  onStep?: (direction: number) => void;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<{ source: string; text: string; invalid: boolean } | null>(null);
   const active = draft?.source === value ? draft : null;
   return <div className="min-w-0 flex-1">
     <Input aria-label={label} aria-invalid={active?.invalid || undefined} aria-describedby={active?.invalid ? id : undefined}
-      inputMode={count ? "numeric" : "decimal"} className="h-8 min-w-0 bg-zinc-50 text-xs md:text-xs"
+      inputMode={count ? "numeric" : "decimal"} className={`h-8 min-w-0 text-xs md:text-xs ${onStep ? "rounded-r-none border-0 text-right tabular-nums" : "bg-zinc-50"}`}
+      onFocus={(event) => event.currentTarget.select()}
       value={active?.text ?? value} placeholder={placeholder} onBlur={() => setDraft(null)}
       onKeyDown={(event) => {
         if (event.key === "Escape") setDraft(null);
+        if (onStep && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+          event.preventDefault();
+          setDraft(null);
+          onStep(event.key === "ArrowUp" ? 1 : -1);
+        }
         if (event.key === "Enter" && !active?.invalid) event.currentTarget.blur();
       }}
       onChange={(event) => {

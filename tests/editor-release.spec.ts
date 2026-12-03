@@ -201,8 +201,17 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     const mobileReset = restoreStyle(panel, "Size");
     await expect(size.getByText("From Tablet")).toBeVisible();
     await expect(amount).toHaveValue("20");
-    await amount.fill("1");
-    await amount.press("6");
+    if (compact) {
+      await panel.getByRole("combobox", { name: "Weight", exact: true }).press("Tab");
+      await expect(amount).toBeFocused();
+    } else {
+      await amount.click();
+    }
+    await page.keyboard.type("16");
+    await amount.press("ArrowUp");
+    await expect(amount).toHaveValue("17");
+    await amount.press("ArrowDown");
+    await expect(amount).toHaveValue("16");
     await expect(size.getByText("Changed on Mobile")).toBeVisible();
     const headingPreview = preview(page, heading.id).locator("h2");
     await expect(headingPreview).toHaveCSS("font-size", "16px");

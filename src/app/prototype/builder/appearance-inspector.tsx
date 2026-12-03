@@ -77,7 +77,7 @@ const imagePositions = [
 const corners = ["Top left", "Top right", "Bottom right", "Bottom left"];
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 const imageDefaults = { objectFit: defaultImageFit, objectPosition: "50% 50%" } satisfies Partial<StyleValues>;
-const appearanceGroupClass = "min-w-0 space-y-2 rounded-lg border border-zinc-200 p-2";
+const appearanceGroupClass = "min-w-0 space-y-2 border-t border-zinc-200 pt-3 first:border-0 first:pt-0";
 
 function pixelValue(value: string | number | undefined) {
   if (value === undefined || typeof value === "number") return value === undefined ? "" : String(value);
@@ -248,7 +248,7 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
   function field(property: AppearanceProperty, label: string, render: (fieldId: string) => ReactNode, associateLabel = true) {
     const fieldId = `${id}-${property}-${label.replaceAll(" ", "-").toLowerCase()}`;
     return (
-      <InspectorField id={associateLabel ? fieldId : undefined} label={label} properties={[property]} node={node} breakpoint={breakpoint}
+      <InspectorField inline={label === "Border width" || label === "Border style"} id={associateLabel ? fieldId : undefined} label={label} properties={[property]} node={node} breakpoint={breakpoint}
         rendererDefault={property === "objectFit" || property === "objectPosition" ? imageDefaults[property] : undefined}
         onReset={() => onReset(property)}>
         {render(fieldId)}
