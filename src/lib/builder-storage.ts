@@ -1,3 +1,4 @@
+import { conditionsKey, validConditions, validKeyframes, validOrderedValue } from "./builder-styles.ts";
 import {
   blockTypes,
   type BlockType,
@@ -58,6 +59,23 @@ export function isBlockType(value: unknown): value is BlockType {
   return blockTypes.some((type) => type === value);
 }
 
+function declarations(value: unknown) {
+  return isRecord(value) && Object.entries(value).every(([key, entry]) => isScalar(entry) || validOrderedValue(key, entry));
+}
+
+function validRules(value: unknown) {
+  if (value === undefined) return true;
+  const keys = new Set<string>();
+  return Array.isArray(value) && value.every(rule => {
+    if (!isRecord(rule) || typeof rule.breakpoint !== "string" || !["base", "tablet", "mobile"].includes(rule.breakpoint)
+      || !validConditions(rule.when) || !Object.keys(rule.when).length || !declarations(rule.styles)) return false;
+    const key = rule.breakpoint + conditionsKey(rule.when);
+    if (keys.has(key)) return false;
+    keys.add(key);
+    return true;
+  });
+}
+
 function isNode(value: unknown): value is EditorNode {
   return isRecord(value) && isId(value.id) && isBlockType(value.type)
     && (value.parentId === null || isId(value.parentId))
@@ -65,9 +83,12 @@ function isNode(value: unknown): value is EditorNode {
     && typeof value.visible === "boolean"
     && isRecord(value.content) && Object.values(value.content).every(isString)
     && optionalRecord(value.metadata, isScalar)
-    && isRecord(value.styles) && isRecord(value.styles.base)
-    && optionalRecord(value.styles.base, isScalar)
-    && optionalRecord(value.styles.tablet, isScalar) && optionalRecord(value.styles.mobile, isScalar);
+    && isRecord(value.styles) && declarations(value.styles.base)
+    && (value.styles.tablet === undefined || declarations(value.styles.tablet))
+    && (value.styles.mobile === undefined || declarations(value.styles.mobile))
+    && validRules(value.rules)
+    && (value.keyframes === undefined || Array.isArray(value.keyframes) && value.keyframes.every(validKeyframes)
+      && new Set(value.keyframes.map(def => def.name)).size === value.keyframes.length);
 }
 
 function readPages(value: unknown): PageDocument[] {

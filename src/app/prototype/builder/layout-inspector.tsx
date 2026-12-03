@@ -1,3 +1,6 @@
+import { useContext } from "react";
+import { StyleEnvironments } from "./preview-conditions";
+import type { StyleEnvironment } from "@/lib/builder-styles";
 import { useId, useState, type ReactNode } from "react";
 import { Link2, Unlink2 } from "lucide-react";
 
@@ -236,11 +239,11 @@ function Spacing({ label, value, signed, onChange }: {
   </div>;
 }
 
-function parentSupportsHeightFill(page: PageDocument, node: EditorNode, breakpoint: Breakpoint) {
+function parentSupportsHeightFill(page: PageDocument, node: EditorNode, breakpoint: Breakpoint, environments: ReadonlyMap<string, StyleEnvironment>) {
   // The root preview flows with its content. A percentage height needs a sized containing block.
   for (let id = node.parentId; id; ) {
     const parent = page.nodes[id];
-    const style = resolveStyles(parent, breakpoint);
+    const style = resolveStyles(parent, breakpoint, environments.get(parent.id));
     id = parent.parentId;
     if (style.display === "contents") continue;
     const height = length(style.height);
@@ -264,8 +267,9 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   onReset: (property: Property | readonly Property[]) => void;
 }) {
   const id = useId();
-  const style = resolveStyles(node, breakpoint);
-  const gap = resolveStyleProperty(node, breakpoint, "gap").current;
+  const environments = useContext(StyleEnvironments);
+  const style = resolveStyles(node, breakpoint, environments.get(node.id));
+  const gap = resolveStyleProperty(node, breakpoint, "gap", environments.get(node.id)).current;
   const display = style.display ?? "block";
   const container = isContainer(node.type);
   const arrangeable = container && node.metadata?.appearance !== "preset-question";
@@ -312,7 +316,7 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   }
   function size(property: "width" | "height", label: string) {
     const value = style[property];
-    const supportsFill = property === "width" || parentSupportsHeightFill(page, node, breakpoint);
+    const supportsFill = property === "width" || parentSupportsHeightFill(page, node, breakpoint, environments);
     // Preview images are positioned inside their frame and have no intrinsic frame size.
     const options = sizingModes.filter((item) => item.value === "fixed"
       || (item.value === "100%" ? supportsFill : node.type !== "image"));

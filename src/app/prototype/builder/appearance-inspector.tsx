@@ -1,3 +1,4 @@
+import { useStyleEnvironment } from "./preview-conditions";
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
@@ -26,7 +27,7 @@ export function ownsSurface(node: EditorNode) {
       && styles[property] !== undefined));
 }
 
-function normalizeBackgroundImage(value: unknown): string | undefined {
+export function normalizeBackgroundImage(value: unknown): string | undefined {
   if (typeof value !== "string") return;
   if (value === "none") return value;
   const url = value.match(/^url\(\s*(?:"([^"]+)"|'([^']+)'|([^"'()]+))\s*\)$/i);
@@ -40,22 +41,6 @@ function normalizeOpacity(value: string) {
   if (!/^(?:\d*\.\d+|\d+\.?\d*)%?$/.test(value)) return;
   const maximum = value.endsWith("%") ? 100 : 1;
   return Number.parseFloat(value) <= maximum ? value : undefined;
-}
-
-export function splitAppearanceStyles(style: StyleValues) {
-  const { objectFit, objectPosition, ...frameStyle } = style;
-  const surfaceStyle = Object.fromEntries(surfaceProperties.flatMap((property) => {
-    const value = frameStyle[property];
-    delete frameStyle[property];
-    return value === undefined ? [] : [[property, value]];
-  })) as Pick<StyleValues, SurfaceProperty>;
-  if (surfaceStyle.backgroundImage !== undefined) {
-    surfaceStyle.backgroundImage = normalizeBackgroundImage(surfaceStyle.backgroundImage);
-  }
-  if (surfaceStyle.mixBlendMode !== undefined && !blendModes.some((mode) => mode === surfaceStyle.mixBlendMode)) {
-    delete surfaceStyle.mixBlendMode;
-  }
-  return { frameStyle, surfaceStyle, objectFit, objectPosition };
 }
 
 const shadows = [
@@ -228,7 +213,8 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
   onReset: (property: AppearanceProperty) => void;
 }) {
   const id = useId();
-  const styles = resolveStyles(node, breakpoint);
+  const environment = useStyleEnvironment(node.id);
+  const styles = resolveStyles(node, breakpoint, environment);
   const [separateCorners, setSeparateCorners] = useState(false);
   const opacity = String(styles.opacity ?? 1);
   const percentage = /^(?:\d*\.\d+|\d+\.?\d*)%?$/.test(opacity)

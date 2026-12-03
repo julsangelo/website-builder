@@ -29,12 +29,12 @@ function fixture(presets = ["hero", "content-media"], extraCount = 0) {
   return { studio, second };
 }
 
-async function openEditor(page: Page, pages: PageDocument[]) {
+async function openEditor(page: Page, pages: PageDocument[], version: 2 | 3 = 3) {
   await page.addInitScript(({ key, document }) => {
     if (localStorage.getItem(key) === null) {
       localStorage.setItem(key, JSON.stringify({ document, selectedPageId: "studio" }));
     }
-  }, { key: editorStorageKey, document: { ...emptyDocument, pages } });
+  }, { key: editorStorageKey, document: { ...emptyDocument, pages, version } });
   await page.goto("/");
   await expect(savedStatus(page)).toBeVisible();
 }
@@ -268,7 +268,7 @@ for (const width of [297, 240]) {
     await expect(padding.getByText("Inside Button", { exact: true })).toBeVisible();
     await allSides.fill("10");
     await allSides.press("Enter");
-    await expect(firstFrame).toHaveCSS("padding", "10px");
+    await expect(firstFrame.locator("[data-style-surface]")).toHaveCSS("padding", "10px");
     await expect(cardFrame).toHaveCSS("padding", "12px");
     await expectNoOverflow();
 
@@ -295,8 +295,8 @@ for (const width of [297, 240]) {
     await page.keyboard.press("ControlOrMeta+A");
     await page.keyboard.type("24");
     await expect(cardFrame).toHaveCSS("padding", "24px");
-    await expect(firstFrame).toHaveCSS("padding", "10px");
-    await expect(secondFrame).toHaveCSS("padding", "6px");
+    await expect(firstFrame.locator("[data-style-surface]")).toHaveCSS("padding", "10px");
+    await expect(secondFrame.locator("[data-style-surface]")).toHaveCSS("padding", "6px");
 
     await allSides.press("Shift+Tab");
     await page.keyboard.press("Space");
@@ -797,7 +797,7 @@ test("invalid Layers drops are inert and a scrolled canvas accepts empty-contain
   await quickViewport.evaluate((element) => { element.scrollTop = element.scrollHeight; });
   await expect(quick).toHaveCSS("position", "sticky");
   await expect(quick).not.toHaveCSS("box-shadow", "none");
-  await dragOver(page, empty.locator("[data-canvas-move-handle]"), empty);
+  await dragOver(page, page.locator("[data-canvas-move-handle]"), empty);
   await expect(page.getByRole("status").filter({ hasText: "A node cannot be moved into itself or its descendant" })).toBeVisible();
   await page.mouse.up();
   expect((await stored(page)).document.pages[0]).toEqual(studio);
@@ -1539,4 +1539,85 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(field(page, "Margin all sides")).toHaveValue("-8");
   await openAdvanced(page);
   await expect(advancedWidth).toHaveValue(customWidth);
+});
+
+test("older standalone Card survives selection, scoped reset, duplication and reload", async ({ page }) => {
+  const { studio } = fixture([]);
+  const card = createBlock("older-card", "card");
+  const customWidth = "clamp(12rem, 85%, 29rem)";
+  card.styles = { base: { width: customWidth, opacity: ".85" }, mobile: { opacity: ".6" } };
+  studio.nodes[card.id] = card;
+  studio.rootIds = [card.id];
+  await openEditor(page, [studio], 2);
+  const panel = stylePanel(page);
+  const opacity = field(panel, "Opacity percentage");
+  const original = preview(page, card.id);
+  const surface = original.locator("[data-slot=card]");
+  await row(page, card.id).locator("[data-layer-select]").click();
+  await expect(surface).toHaveCSS("opacity", "0.85");
+  await button(page, "Mobile viewport").click();
+  await expect(opacity).toHaveValue("60");
+  await expect(surface).toHaveCSS("opacity", "0.6");
+  expect((await stored(page)).document.pages[0].nodes[card.id].styles).toEqual(card.styles);
+  await expect(button(page, "Undo")).toBeDisabled();
+  await opacity.fill("40");
+  await opacity.press("Enter");
+  await expect(surface).toHaveCSS("opacity", "0.4");
+  await restoreStyle(panel, "Opacity").click();
+  await expect(surface).toHaveCSS("opacity", "0.85");
+  await button(page, "Undo").click();
+  await expect(surface).toHaveCSS("opacity", "0.4");
+  await button(page, "Redo").click();
+  await expect(surface).toHaveCSS("opacity", "0.85");
+  await button(panel, "Duplicate selected layer").click();
+  const copyId = (await stored(page)).document.pages[0].rootIds[1];
+  await opacity.fill("20");
+  await opacity.press("Enter");
+  await expect(preview(page, copyId).locator("[data-slot=card]")).toHaveCSS("opacity", "0.2");
+  await expect(surface).toHaveCSS("opacity", "0.85");
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await expect(savedStatus(page)).toBeVisible();
+  await button(page, "Mobile viewport").click();
+  await expect(preview(page, copyId).locator("[data-slot=card]")).toHaveCSS("opacity", "0.2");
+  const { nodes } = (await stored(page)).document.pages[0];
+  expect(nodes[copyId].styles.base.width).toBe(customWidth);
+  expect(nodes[card.id].styles.mobile?.opacity).toBeUndefined();
+});
+
+test("conditioned button paint and animation reach the label and leave selection controls usable", async ({ page }) => {
+  const { studio } = fixture([]);
+  const container = createBlock("container", "grid", {});
+  container.styles.base = { display: "grid", width: "300px", padding: 0, containerType: "inline-size", opacity: 0.7 };
+  const child = createBlock("conditioned", "button", { buttonLabel: "Continue" });
+  child.styles.base = { order: 2, opacity: 0.9, width: "170px", padding: "13px" };
+  child.parentId = container.id;
+  container.childIds = [child.id];
+  child.rules = [{ breakpoint: "base", when: {
+    colorScheme: "dark", container: { nodeId: container.id, axis: "inline", min: 300, max: 300 },
+  }, styles: { opacity: 0.3, transform: ["rotate(0deg)", "scale(1)"], animationName: "fade", animationDuration: "10s", animationPlayState: "paused" } }];
+  child.keyframes = [{ name: "fade", stops: [{ offset: 0, styles: { outlineOffset: "3px" } }, { offset: 100, styles: { outlineOffset: "7px" } }] }];
+  studio.rootIds = [container.id];
+  studio.nodes = { [container.id]: container, [child.id]: child };
+  await page.emulateMedia({ colorScheme: "dark" });
+  await openEditor(page, [studio]);
+  const item = preview(page, child.id);
+  const label = item.locator("[data-style-surface]");
+  await item.press("Enter");
+  await expect(item).toHaveCSS("order", "2");
+  await expect(item).toHaveCSS("padding", "0px");
+  await expect(label).toHaveCSS("padding", "13px");
+  await expect(label).toHaveCSS("opacity", "0.3");
+  await expect(field(stylePanel(page), "Opacity percentage")).toHaveValue("30");
+  await expect(label).toHaveCSS("outline-offset", "3px");
+  const chrome = page.locator('[data-chrome-for="conditioned"]');
+  await expect(chrome).toHaveCSS("opacity", "1");
+  expect(await chrome.evaluate(el => el.closest("[data-node-id]") === null)).toBe(true);
+  await button(chrome, "Edit button link").click();
+  await expect(page.getByRole("dialog", { name: "Button link" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await page.emulateMedia({ colorScheme: "light" });
+  await expect(label).toHaveCSS("opacity", "0.9");
+  await expect(field(stylePanel(page), "Opacity percentage")).toHaveValue("90");
+  await expect(button(page, "Undo")).toBeDisabled();
 });

@@ -1,3 +1,4 @@
+import { ChromeControl } from "./preview-chrome";
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Pencil } from "lucide-react";
@@ -60,7 +61,7 @@ export function PreviewImage({ content, objectFit, objectPosition, placeholderCl
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_35%,rgba(255,255,255,.55),transparent_26%),radial-gradient(circle_at_25%_80%,rgba(36,46,39,.45),transparent_36%)]" />
         )}
       </div>
-      {selected && (
+      {selected && <ChromeControl>
         <Popover.Trigger
           aria-label="Edit image"
           className="absolute top-0 left-0 z-10 grid size-7 place-items-center rounded-br-md bg-white text-zinc-700 shadow-sm hover:bg-orange-50 focus-visible:outline-2 focus-visible:outline-orange-600"
@@ -70,7 +71,7 @@ export function PreviewImage({ content, objectFit, objectPosition, placeholderCl
         >
           <Pencil aria-hidden="true" className="size-4" />
         </Popover.Trigger>
-      )}
+      </ChromeControl>}
       <Popover.Portal>
         <Popover.Positioner align="start" className="z-50" sideOffset={6}>
           <Popover.Popup className="w-64 max-w-[calc(100vw-2rem)] rounded-lg border border-zinc-200 bg-white p-3 text-zinc-900 shadow-lg" finalFocus={trigger}>

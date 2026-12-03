@@ -10,7 +10,7 @@ type TextField = "title" | "body" | "buttonLabel";
 type TextInput = HTMLInputElement | HTMLTextAreaElement;
 
 export function PreviewText({
-  as: Element = "span", className = "", field, label, multiline = true, selected, style, value = "", onCommit,
+  as: Element = "span", className = "", field, label, multiline = true, selected, style, surface, focusable, value = "", onCommit,
 }: {
   as?: HeadingLevel | "p" | "span";
   className?: string;
@@ -19,6 +19,8 @@ export function PreviewText({
   multiline?: boolean;
   selected: boolean;
   style?: CSSProperties;
+  surface?: boolean;
+  focusable?: boolean;
   value?: string;
   onCommit: (content: NodeContent) => void;
 }) {
@@ -82,6 +84,7 @@ export function PreviewText({
 
   return (
     <Element
+      data-style-surface={surface ? "" : undefined}
       aria-description={selected && !session ? "Press Enter to edit" : undefined}
       className={`focus-visible:outline-2 focus-visible:outline-orange-500 ${multiline ? "whitespace-pre-wrap wrap-break-word " : ""}${className}${value || session ? "" : " min-h-[1lh] min-w-[1ch]"}`}
       onDoubleClick={start}
@@ -93,7 +96,7 @@ export function PreviewText({
         }
       }}
       style={style}
-      tabIndex={selected && !session ? 0 : undefined}
+      tabIndex={(selected || focusable) && !session ? 0 : undefined}
     >
       {session ? multiline
         ? <textarea {...inputProps} className={`${inputClass} block w-full resize-none [white-space:inherit]`} rows={1} />

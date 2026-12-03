@@ -1,3 +1,4 @@
+import { useStyleEnvironment } from "./preview-conditions";
 import { useId, useState, type ReactNode } from "react";
 
 import {
@@ -51,11 +52,8 @@ const advancedFields = [
   ]],
 ] as const;
 
-const properties = [
-  "fontFamily", "fontWeight", "fontSize", "lineHeight", "color", "textAlign", "fontStyle", "letterSpacing",
-  ...advancedFields.map(([property]) => property),
-] as const;
-type TypographyProperty = typeof properties[number];
+type TypographyProperty = "fontFamily" | "fontWeight" | "fontSize" | "lineHeight" | "color" | "textAlign" | "fontStyle" | "letterSpacing"
+  | typeof advancedFields[number][0];
 
 const selectClass = "h-8 min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring";
 const fonts = [
@@ -151,16 +149,6 @@ function TypographyMeasure({ label, value, onChange, lineSpacing }: {
   );
 }
 
-export function splitTypographyStyles(style: StyleValues) {
-  const frameStyle = { ...style };
-  const textStyle = Object.fromEntries(properties.flatMap((property) => {
-    const value = frameStyle[property];
-    delete frameStyle[property];
-    return value === undefined ? [] : [[property, value]];
-  })) as Pick<StyleValues, TypographyProperty>;
-  return { frameStyle, textStyle };
-}
-
 const alignmentOptions = [
   { value: "left", label: "Left", icon: <AlignLeft aria-hidden="true" /> },
   { value: "center", label: "Center", icon: <AlignCenter aria-hidden="true" /> },
@@ -175,7 +163,8 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
   onReset: (property: TypographyProperty) => void;
 }) {
   const id = useId();
-  const styles = resolveStyles(node, breakpoint);
+  const environment = useStyleEnvironment(node.id);
+  const styles = resolveStyles(node, breakpoint, environment);
   const fieldId = (property: TypographyProperty) => id + "-" + property;
 
   function field(property: TypographyProperty, label: string, children: ReactNode, controlId?: string) {

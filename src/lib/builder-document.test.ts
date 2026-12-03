@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { applyDocumentOperation, canInsertAt, insertionAtSelection, proposeNodeMove, proposeNodeMoveAt, resolveStyleProperty, resolveStyles, selectionAfterDelete, validatePageTree, type InsertionTarget, type PageDocument, type SiteDocument } from "./builder-document.ts";
+import { applyDocumentOperation, duplicateSubtree, canInsertAt, insertionAtSelection, proposeNodeMove, proposeNodeMoveAt, resolveStyleProperty, resolveStyles, selectionAfterDelete, validatePageTree, type InsertionTarget, type PageDocument, type SiteDocument } from "./builder-document.ts";
 import { buildSection, createBlock, createSection, sectionPresets } from "./builder-presets.ts";
 import { emptyDocument, loadEditorSave } from "./builder-storage.ts";
 
@@ -423,4 +423,89 @@ test("rejects corrupt saves explicitly without mutating the supplied data", () =
     assert.equal(JSON.stringify(saved), before);
   }
   assert.throws(() => loadEditorSave({ document: { ...emptyDocument, version: 4 } }), /Unsupported/);
+});
+
+test("conditional cascade and exact reset use the same winner as the preview", () => {
+  const node = createBlock("card", "card");
+  const page = blankPage();
+  page.nodes[node.id] = node;
+  page.rootIds.push(node.id);
+  node.styles = { base: { opacity: ".91", width: "clamp(8rem, 50%, 32rem)" }, mobile: { opacity: ".61" } };
+  let document = loadEditorSave({ document: { ...documentWith(page), version: 2 } }).document;
+  const target = { pageId: page.id, nodeId: node.id, breakpoint: "mobile" as const };
+  const range = { nodeId: "ancestor", axis: "inline" as const, min: 240, max: 300 };
+  const when = { state: "hover", container: range, colorScheme: "dark" } as const;
+  const env = { states: ["hover"], colorScheme: "dark", contrast: "more", containers: new Map([["ancestor", { inline: 240 }]]) } as const;
+  for (const rule of [
+    { when, value: ".21" },
+    { when: { state: "hover", contrast: "more" } as const, value: ".31" },
+    { when: { colorScheme: "dark", contrast: "more" } as const, value: ".41" },
+    { when: { state: "hover", colorScheme: "dark" } as const, value: ".51" },
+  ]) {
+    document = applyDocumentOperation(document, { ...target, type: "node.updateStyle", when: rule.when, styles: { opacity: rule.value } });
+  }
+  const current = document.pages[0].nodes.card;
+  assert.equal(resolveStyles(current, "base", env).opacity, ".91");
+  assert.equal(resolveStyles(current, "mobile").opacity, ".61");
+  for (const size of [239, 240, 300, 301]) {
+    const context = { ...env, containers: new Map([["ancestor", { inline: size }]]) };
+    const resolved = resolveStyleProperty(current, "mobile", "opacity", context, when);
+    assert.equal(resolved.current.value, size === 240 || size === 300 ? ".21" : ".51");
+    assert.equal(resolved.current.value, resolveStyles(current, "mobile", context).opacity);
+  }
+  const property = resolveStyleProperty(current, "mobile", "opacity", env, when);
+  assert.deepEqual(property.current.when, when);
+  assert.equal(property.resetTo?.value, ".51");
+  const reset = applyDocumentOperation(document, { ...target, type: "node.resetStyle", property: "opacity",
+    when: { colorScheme: "dark", container: { ...range }, state: "hover" } });
+  const saved = loadEditorSave(JSON.parse(JSON.stringify({ document: reset }))).document;
+  assert.equal(saved.pages[0].nodes.card.rules?.length, 3);
+  assert.equal(resolveStyles(saved.pages[0].nodes.card, "mobile", env).opacity, ".51");
+  assert.deepEqual(saved.pages[0].nodes.card.styles, node.styles);
+  assert.equal(resolveStyles(current, "mobile", env).opacity, ".21");
+});
+
+test("duplicating a subtree remaps container rules and isolates ordered values and keyframes", () => {
+  let document = insertPreset("hero");
+  const page = document.pages[0];
+  const root = page.nodes[page.rootIds[0]];
+  const child = page.nodes[root.childIds[0]];
+  const target = { pageId: page.id, nodeId: child.id, breakpoint: "base" as const };
+  const when = { container: { nodeId: root.id, axis: "inline" as const } };
+  const stops = [{ offset: 0, styles: { opacity: "0" } }, { offset: 100, styles: { opacity: "1" } }];
+  document = applyDocumentOperation(document, { ...target, type: "node.setKeyframes", name: "fade", stops });
+  document = applyDocumentOperation(document, { ...target, type: "node.updateStyle", when,
+    styles: { transform: ["rotate(15deg)", "scale(2)"], animationName: "fade" } });
+  let sequence = 0;
+  const operation = duplicateSubtree(document.pages[0], root, () => "copy-" + sequence++);
+  document = applyDocumentOperation(document, operation);
+  const copiedTarget = { ...target, nodeId: operation.node.childIds[0] };
+  const copiedScope = { container: { ...when.container, nodeId: operation.node.id } };
+  document = applyDocumentOperation(document, { ...copiedTarget, type: "node.updateStyle", when: copiedScope,
+    styles: { transform: ["scale(3)", "rotate(15deg)"] } });
+  document = applyDocumentOperation(document, { ...copiedTarget, type: "node.setKeyframes", name: "fade",
+    stops: [{ ...stops[0], styles: { opacity: ".5" } }, stops[1]] });
+  const [saved] = loadEditorSave(JSON.parse(JSON.stringify({ document }))).document.pages;
+  const env = { containers: new Map([[root.id, { inline: 20 }], [operation.node.id, { inline: 20 }]]) };
+  assert.deepEqual(saved.rootIds, [root.id, operation.node.id]);
+  assert.deepEqual(saved.nodes[copiedTarget.nodeId].rules?.[0].when, copiedScope);
+  assert.equal(resolveStyles(saved.nodes[child.id], "base", env).transform, "rotate(15deg) scale(2)");
+  assert.equal(resolveStyles(saved.nodes[copiedTarget.nodeId], "base", env).transform, "scale(3) rotate(15deg)");
+  assert.deepEqual(saved.nodes[child.id].keyframes, [{ name: "fade", stops }]);
+  assert.equal(saved.nodes[copiedTarget.nodeId].keyframes?.[0].stops[0].styles.opacity, ".5");
+});
+
+test("storage rejects ambiguous rules, malformed lists, ranges and timelines", () => {
+  const page = blankPage();
+  const card = createBlock("card", "card");
+  page.rootIds.push(card.id);
+  const rule = { breakpoint: "base", when: { contrast: "more" }, styles: { opacity: 1 } };
+  for (const invalid of [
+    { rules: [rule, rule] }, { rules: [{ ...rule, when: { state: "unknown" } }] },
+    { rules: [{ ...rule, when: { container: { nodeId: "parent", axis: "inline", min: 300, max: 299 } } }] },
+    { styles: { base: { transform: [] } } }, { styles: { base: { fontSize: ["12px"] } } },
+    { keyframes: [{ name: "fade", stops: [{ offset: 50, styles: {} }] }] },
+  ]) {
+    assert.throws(() => loadEditorSave({ document: documentWith({ ...page, nodes: { card: { ...card, ...invalid } } } as PageDocument) }));
+  }
 });

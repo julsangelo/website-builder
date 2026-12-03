@@ -10,6 +10,7 @@ import {
   type ReactNode,
   type RefObject,
   useCallback,
+  useContext,
   useEffect,
   useId,
   useRef,
@@ -23,6 +24,7 @@ import {
   CircleUserRound,
   ChevronDown,
   CloudCheck,
+  Copy,
   Code2,
   Eye,
   EyeOff,
@@ -101,14 +103,19 @@ import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { Dialog } from "@base-ui/react/dialog";
-import { AppearanceInspector, ownsSurface, splitAppearanceStyles } from "./appearance-inspector";
+import { ChromeHost, PreviewChrome } from "./preview-chrome";
+import { StyleEnvironments, usePreviewConditions, useStyleEnvironment } from "./preview-conditions";
+import { previewStyles } from "./preview-styles";
+import { PreviewKeyframes } from "./preview-keyframes";
+import { AppearanceInspector, ownsSurface } from "./appearance-inspector";
 import { LayoutInspector } from "./layout-inspector";
 import { ButtonLinkControl, PreviewText } from "./preview-content";
 import { defaultImageFit, PreviewImage, type ImageEdit } from "./preview-image";
-import { ownsText, splitTypographyStyles, TypographyInspector } from "./typography-inspector";
+import { ownsText, TypographyInspector } from "./typography-inspector";
 import {
   applyDocumentOperation,
   canInsertAt,
+  duplicateSubtree,
   headingLevels,
   insertionAtSelection,
   isContainer,
@@ -300,6 +307,7 @@ type EditorActions = {
   expandLayer: (layerId: string) => void;
   moveLayer: (sourceId: string, targetId: string, placement: MovePlacement) => void;
   moveCanvasNode: (sourceId: string, target: InsertionTarget) => void;
+  duplicate: (node: EditorNode) => void;
   requestLayerDelete: (node: EditorNode, trigger: HTMLButtonElement) => void;
   toggleLayerCollapse: (layerId: string) => void;
   toggleLayerVisibility: (node: EditorNode) => void;
@@ -1342,20 +1350,26 @@ function PreviewSelectable({
 }) {
   const selected = actions.selectedNode?.id === node.id;
   const { label } = nodeDetails(node);
-  const selectionStyle = style.boxShadow === undefined
-    ? selected ? "ring-2 ring-orange-400 ring-offset-2" : "hover:ring-1 hover:ring-orange-300"
-    : selected ? "outline-2 outline-offset-2 outline-orange-400" : "hover:outline-1 hover:outline-orange-300";
+  const [anchor, setAnchor] = useState<HTMLDivElement | null>(null);
+  const [host, setHost] = useState<HTMLDivElement | null>(null);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   return (
     <div
       aria-label={label}
       aria-pressed={selected}
       className={
-        "relative cursor-pointer transition focus-visible:ring-2 focus-visible:ring-orange-500 " +
+        "relative cursor-pointer focus-visible:outline-none " +
         (emptyContainer ? "min-h-8 outline-1 -outline-offset-1 outline-dashed outline-zinc-300 " : "") +
-        selectionStyle + " " + className
+        className
       }
       data-node-id={node.id}
+      ref={setAnchor}
+      onPointerOver={event => setHovered((event.target as Element).closest("[data-node-id]") === event.currentTarget)}
+      onPointerLeave={() => setHovered(false)}
+      onFocus={event => setFocused(event.target === event.currentTarget)}
+      onBlur={() => setFocused(false)}
       onClick={(event) => {
         event.stopPropagation();
         actions.choose(node);
@@ -1370,28 +1384,30 @@ function PreviewSelectable({
       style={style}
       tabIndex={0}
     >
-      {children}
-      {selected && hasButton && (
-        <ButtonLinkControl content={node.content} onCommit={(content) => actions.updateBlockContent(node.id, content)} />
-      )}
-      {selected && (
-        <button
-          aria-haspopup="dialog"
-          aria-label={`Move ${label}`}
-          className={`absolute z-10 flex size-7 cursor-grab items-center justify-center bg-orange-500 text-white shadow-sm select-none active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${hasButton ? "bottom-full left-7 rounded-tr-md" : "top-0 right-0 rounded-bl-md"}`}
-          data-canvas-move-handle
-          draggable
-          onClick={(event) => {
-            event.stopPropagation();
-            move.openDialog(node.id);
-          }}
-          onDoubleClick={(event) => event.stopPropagation()}
-          onDragStart={(event) => move.start(event, node.id)}
-          type="button"
-        >
-          <GripVertical aria-hidden="true" className="size-4" />
-        </button>
-      )}
+      <ChromeHost.Provider value={selected ? host : null}>{children}</ChromeHost.Provider>
+      {anchor && (selected || hovered || focused) && <PreviewChrome anchor={anchor} id={node.id} selected={selected || focused} onHost={setHost}>
+        {selected && hasButton && (
+          <ButtonLinkControl content={node.content} onCommit={(content) => actions.updateBlockContent(node.id, content)} />
+        )}
+        {selected && (
+          <button
+            aria-haspopup="dialog"
+            aria-label={`Move ${label}`}
+            className={`absolute z-10 flex size-7 cursor-grab items-center justify-center bg-orange-500 text-white shadow-sm select-none active:cursor-grabbing focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 ${hasButton ? "bottom-full left-7 rounded-tr-md" : "top-0 right-0 rounded-bl-md"}`}
+            data-canvas-move-handle
+            draggable
+            onClick={(event) => {
+              event.stopPropagation();
+              move.openDialog(node.id);
+            }}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onDragStart={(event) => move.start(event, node.id)}
+            type="button"
+          >
+            <GripVertical aria-hidden="true" className="size-4" />
+          </button>
+        )}
+      </PreviewChrome>}
     </div>
   );
 }
@@ -1422,6 +1438,7 @@ const presetContainerClasses: Record<string, string> = {
 };
 
 function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove }) {
+  const environment = useStyleEnvironment(node.id);
   const page = actions.page;
   if (!node.visible || !page) return null;
   const { content, metadata } = node;
@@ -1429,14 +1446,8 @@ function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActio
   const children = node.childIds.map((id) => (
     <PreviewNode actions={actions} breakpoint={breakpoint} key={id} move={move} node={page.nodes[id]} />
   ));
-  const { frameStyle, surfaceStyle, objectFit, objectPosition } = splitAppearanceStyles(resolveStyles(node, breakpoint));
-  const { frameStyle: layoutStyle, textStyle } = splitTypographyStyles(frameStyle);
-  const surfaceOnContent = ["card", "quote", "stat", "form", "navigation", "footer", "accordion", "input", "divider"].includes(node.type)
-    || (node.type === "button" && appearance !== "hero-cta-button");
-  const previewStyle = {
-    ...(ownsText(node) ? layoutStyle : frameStyle),
-    ...(!surfaceOnContent && surfaceStyle),
-  };
+  const { itemStyle, surfaceStyle, textStyle, objectFit, objectPosition } =
+    previewStyles(node, resolveStyles(node, breakpoint, environment));
   const hasButton = node.type === "button" || node.type === "card" || node.type === "form" || node.type === "navigation";
   const updateContent = (content: NodeContent) => actions.updateBlockContent(node.id, content);
   const text = (
@@ -1448,16 +1459,19 @@ function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActio
       as={as === "heading" ? resolveHeadingLevel(node) : as}
       className={className}
       field={field}
+      surface={node.type === "button"}
+      focusable={node.type === "button" && node.rules?.some(rule => rule.when.state?.startsWith("focus"))}
       label={field === "buttonLabel" ? "Button label" : nodeDetails(node).label}
       multiline={field !== "buttonLabel"}
       onCommit={updateContent}
       selected={actions.selectedNode?.id === node.id}
-      style={node.type === "button" && surfaceOnContent ? { ...surfaceStyle, ...textStyle } : textStyle}
+      style={node.type === "button" ? { ...surfaceStyle, ...textStyle } : textStyle}
       value={content[field]}
     />
   );
   const frame = (className: string, body?: ReactNode, nested: ReactNode = children) => (
-    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible)} hasButton={hasButton} move={move} node={node} style={previewStyle}>
+    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible)} hasButton={hasButton} move={move} node={node} style={itemStyle}>
+      {node.keyframes?.length ? <PreviewKeyframes node={node} /> : null}
       {body}
       {nested}
     </PreviewSelectable>
@@ -1523,7 +1537,7 @@ function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActio
     case "content-media-description":
       return frame("max-w-md rounded-md opacity-80", text("body", "p", "text-sm leading-6"));
     case "hero-cta-button":
-      return frame("inline-flex w-fit max-w-full rounded-md bg-zinc-900", text("buttonLabel", "span", "min-w-0 flex-1 px-4 py-3 text-sm font-medium text-white"));
+      return frame("inline-flex w-fit max-w-full", text("buttonLabel", "span", "min-w-0 flex-1 rounded-md bg-zinc-900 px-4 py-3 text-sm font-medium text-white"));
     case "section":
       return frame("rounded-xl bg-[#f5f2ec] px-8 py-12 text-center", <>{text("title", "p", "text-2xl font-semibold tracking-tight text-zinc-900")}{text("body", "p", "mx-auto mt-3 max-w-lg text-sm leading-6 text-zinc-600")}</>);
   }
@@ -1544,23 +1558,23 @@ function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActio
     case "button":
       return frame("inline-flex max-w-full", text("buttonLabel", "span", buttonVariants({ className: "inline-block h-auto min-h-8 w-full content-center bg-zinc-900 px-5 text-center text-sm text-white hover:bg-zinc-800" })));
     case "divider":
-      return frame("py-5", <Separator style={surfaceStyle} />);
+      return frame("py-5", <Separator data-style-surface="" style={surfaceStyle} />);
     case "card":
-      return frame("bg-zinc-50 p-6", <Card className={`border border-zinc-200 bg-white shadow-none ${surfaceStyle.borderWidth !== undefined || surfaceStyle.borderStyle !== undefined ? "ring-0" : ""}`} style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardFooter>{text("buttonLabel", "span", buttonVariants({ size: "sm", variant: "outline" }))}</CardFooter></Card>);
+      return frame("bg-zinc-50 p-6", <Card className={`border border-zinc-200 bg-white shadow-none ${surfaceStyle.borderWidth !== undefined || surfaceStyle.borderStyle !== undefined ? "ring-0" : ""}`} data-style-surface="" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardFooter>{text("buttonLabel", "span", buttonVariants({ size: "sm", variant: "outline" }))}</CardFooter></Card>);
     case "quote":
-      return frame("bg-zinc-50 p-8", <Card className="border border-zinc-200 bg-white shadow-none" style={surfaceStyle}><CardContent className="p-8">{text("body", "p", "text-2xl leading-tight tracking-[-0.03em] text-zinc-900")}{text("title", "p", "mt-5 text-sm text-zinc-500")}</CardContent></Card>);
+      return frame("bg-zinc-50 p-8", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="p-8">{text("body", "p", "text-2xl leading-tight tracking-[-0.03em] text-zinc-900")}{text("title", "p", "mt-5 text-sm text-zinc-500")}</CardContent></Card>);
     case "stat":
-      return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white text-center shadow-none" style={surfaceStyle}><CardContent className="p-7">{text("title", "p", "text-5xl font-semibold tracking-[-0.05em] text-zinc-900")}{text("body", "p", "mt-2 text-sm text-zinc-500")}</CardContent></Card>);
+      return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white text-center shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="p-7">{text("title", "p", "text-5xl font-semibold tracking-[-0.05em] text-zinc-900")}{text("body", "p", "mt-2 text-sm text-zinc-500")}</CardContent></Card>);
     case "accordion":
-      return frame("bg-white p-6", <Accordion className="rounded-lg border border-zinc-200 px-4" defaultValue={["first"]} style={surfaceStyle}><AccordionItem value="first"><AccordionTrigger><span className="flex-1" style={textStyle}>{content.title}</span></AccordionTrigger><AccordionContent>{text("body", "p")}</AccordionContent></AccordionItem><AccordionItem value="second"><AccordionTrigger>How long does it take?</AccordionTrigger><AccordionContent>Timelines are shaped around your team, scope, and launch goals.</AccordionContent></AccordionItem></Accordion>);
+      return frame("bg-white p-6", <Accordion className="rounded-lg border border-zinc-200 px-4" defaultValue={["first"]} data-style-surface="" style={surfaceStyle}><AccordionItem value="first"><AccordionTrigger><span className="flex-1" style={textStyle}>{content.title}</span></AccordionTrigger><AccordionContent>{text("body", "p")}</AccordionContent></AccordionItem><AccordionItem value="second"><AccordionTrigger>How long does it take?</AccordionTrigger><AccordionContent>Timelines are shaped around your team, scope, and launch goals.</AccordionContent></AccordionItem></Accordion>);
     case "form":
-      return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white shadow-none" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardContent className="grid gap-3"><Input placeholder="Your name" /><Input placeholder="you@example.com" /><Input placeholder="How can we help?" /></CardContent><CardFooter>{text("buttonLabel", "span", buttonVariants())}</CardFooter></Card>);
+      return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardContent className="grid gap-3"><Input placeholder="Your name" /><Input placeholder="you@example.com" /><Input placeholder="How can we help?" /></CardContent><CardFooter>{text("buttonLabel", "span", buttonVariants())}</CardFooter></Card>);
     case "navigation":
-      return frame("bg-white p-4", <Card className="border border-zinc-200 bg-white shadow-none" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-zinc-900")}<span className="flex gap-4 text-sm text-zinc-600"><span>Studio</span><span>Work</span><span>Journal</span></span>{text("buttonLabel", "span", buttonVariants({ size: "sm" }))}</CardContent></Card>);
+      return frame("bg-white p-4", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-zinc-900")}<span className="flex gap-4 text-sm text-zinc-600"><span>Studio</span><span>Work</span><span>Journal</span></span>{text("buttonLabel", "span", buttonVariants({ size: "sm" }))}</CardContent></Card>);
     case "footer":
-      return frame("bg-zinc-950 p-6", <Card className="border-zinc-800 bg-zinc-950 text-zinc-200 shadow-none" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-white")}{text("body", "span", "text-xs text-zinc-500")}</CardContent></Card>);
+      return frame("bg-zinc-950 p-6", <Card className="border-zinc-800 bg-zinc-950 text-zinc-200 shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-white")}{text("body", "span", "text-xs text-zinc-500")}</CardContent></Card>);
     case "input":
-      return frame("rounded-md", <Input aria-label={content.body} placeholder={content.body} style={surfaceStyle} />);
+      return frame("rounded-md", <Input aria-label={content.body} data-style-surface="" placeholder={content.body} style={{ ...surfaceStyle, ...textStyle }} />);
   }
 }
 
@@ -1570,6 +1584,7 @@ function breakpointForWidth(width: number): Breakpoint {
 }
 
 function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: EditorActions; artboardRef: React.RefObject<HTMLElement | null>; isResizing: boolean; viewport: CanvasViewport }) {
+  const environments = useContext(StyleEnvironments);
   const compactPreview = viewport.width < 768;
   const narrowPreview = viewport.width < 510;
   const browserHeaderHeight = compactPreview ? 48 : 64;
@@ -1580,11 +1595,11 @@ function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: Edi
   const breakpoint = breakpointForWidth(viewport.width);
   const hasVisibleContent = page?.rootIds.some((id) => {
     const node = page.nodes[id];
-    return node.visible && resolveStyles(node, breakpoint).display !== "none";
+    return node.visible && resolveStyles(node, breakpoint, environments.get(id)).display !== "none";
   });
 
   return (
-    <article
+    <article data-style-preview
       className={"relative min-h-[640px] overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_12px_30px_rgba(24,24,27,0.08)] transition-[width] ease-out motion-reduce:transition-none " + (isResizing ? "duration-0" : "duration-300")}
       ref={artboardRef}
       style={{ minHeight: defaultCanvasHeight, width: viewport.width }}
@@ -1624,6 +1639,7 @@ function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: Edi
             </EmptyHeader>
           </Empty>
         )}
+        <div className="pointer-events-none absolute inset-0 z-10" data-preview-overlays />
         {indicator && (
           <div className="pointer-events-none absolute inset-0 z-20" data-insertion-indicator={indicator.placement}>
             {indicator.container && <div aria-hidden="true" className={"absolute border-2 " + (indicator.reason ? "border-red-500 bg-red-500/5" : "border-orange-400 bg-orange-400/5")} style={indicator.container} />}
@@ -1683,12 +1699,13 @@ function StyleLayerName({ name }: { name: string }) {
 }
 
 function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint: Breakpoint }) {
+  const environments = useContext(StyleEnvironments);
   const { page, selectedNode: node } = actions;
   const [tab, setTab] = useState("style");
   const gesture = useRef<symbol | undefined>(undefined);
   const hasSettings = node?.type === "heading" || node?.type === "input";
   const hiddenNode = page && node ? ancestorNodes(page, node).reverse().find(
-    (ancestor) => !ancestor.visible || resolveStyles(ancestor, breakpoint).display === "none",
+    (ancestor) => !ancestor.visible || resolveStyles(ancestor, breakpoint, environments.get(ancestor.id)).display === "none",
   ) : undefined;
   const layerName = node ? nodeDetails(node).label : "";
   const device = canvasViewportPresets[breakpoint === "base" ? "desktop" : breakpoint].label;
@@ -1721,6 +1738,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
               <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
                 <StyleLayerName key={selectionKey} name={layerName} />
                 <span className="shrink-0 text-zinc-600">{" · "}{device}</span>
+                <Button aria-label="Duplicate selected layer" size="icon-xs" variant="ghost" className="ml-auto shrink-0" onClick={() => actions.duplicate(node)}><Copy /></Button>
               </p>
               {hiddenNode && (
                 <p className="mt-1 flex items-start gap-1.5 text-[11px] text-zinc-600">
@@ -2555,11 +2573,18 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [changeVariant, current, showVariantSwitcher]);
 
+  const environments = usePreviewConditions(page);
   const actions: EditorActions = {
     page, hasPage: page !== null, selectedNode, choose, edit, insertItem, insertDrag, moveCanvasNode, moveLayer, toggleLayerCollapse,
     selection: selectedNode ? layerSelection : null,
     expandLayer: (id) => { if (page) expandLayers(page.id, [id]); },
     isLayerCollapsed: (id) => page !== null && (collapsedLayers[page.id] ?? []).includes(id),
+    duplicate: node => {
+      if (!page) return;
+      const operation = duplicateSubtree(page, node, () => crypto.randomUUID());
+      edit(operation);
+      choose(operation.node);
+    },
     requestLayerDelete: (node, trigger) => {
       if (page) setLayerDeleteDialog({
         layerId: node.id, label: nodeDetails(node).label, hasChildren: node.childIds.length > 0, pageId: page.id, trigger,
@@ -2589,7 +2614,7 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
         const withContent = Object.keys(content).length
           ? applyDocumentOperation(document, { type: "node.updateContent", pageId: page.id, nodeId, content })
           : document;
-        return objectFit === (resolveStyles(node, breakpoint).objectFit ?? defaultImageFit) ? withContent
+        return objectFit === (resolveStyles(node, breakpoint, environments.get(nodeId)).objectFit ?? defaultImageFit) ? withContent
           : applyDocumentOperation(withContent, { type: "node.updateStyle", pageId: page.id, nodeId, breakpoint, styles: { objectFit } });
       });
     },
@@ -2602,25 +2627,27 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
   const dialogPage = pages.find((page) => page.id === pageDialog?.pageId) ?? null;
   return (
     <>
-      <FormaVariant
-        actions={actions}
-        canRedo={future.length > 0}
-        canUndo={past.length > 0}
-        compact={compact}
-        onAddPage={addPage}
-        onDeletePage={(page) => setPageDialog({ mode: "delete", pageId: page.id })}
-        onRedo={redo}
-        onRenamePage={(page) => { setPageNameDraft(page.name); setPageDialog({ mode: "rename", pageId: page.id }); }}
-        onSelectPage={selectPage}
-        onUndo={undo}
-        onViewportChange={setViewport}
-        page={pages.find((page) => page.id === selectedPageId) ?? null}
-        pages={pages}
-        saveStatus={saveStatus}
-        selectedPageId={selectedPageId}
-        variant={current}
-        viewport={viewport}
-      />
+      <StyleEnvironments.Provider value={environments}>
+        <FormaVariant
+          actions={actions}
+          canRedo={future.length > 0}
+          canUndo={past.length > 0}
+          compact={compact}
+          onAddPage={addPage}
+          onDeletePage={(page) => setPageDialog({ mode: "delete", pageId: page.id })}
+          onRedo={redo}
+          onRenamePage={(page) => { setPageNameDraft(page.name); setPageDialog({ mode: "rename", pageId: page.id }); }}
+          onSelectPage={selectPage}
+          onUndo={undo}
+          onViewportChange={setViewport}
+          page={pages.find((page) => page.id === selectedPageId) ?? null}
+          pages={pages}
+          saveStatus={saveStatus}
+          selectedPageId={selectedPageId}
+          variant={current}
+          viewport={viewport}
+        />
+      </StyleEnvironments.Provider>
       <PageManagementDialog dialog={pageDialog} draftName={pageNameDraft} onClose={() => setPageDialog(null)} onConfirm={confirmPageDialog} onDraftNameChange={setPageNameDraft} page={dialogPage} />
       <LayerDeleteDialog dialog={layerDeleteDialog} onClose={() => closeLayerDelete()} onConfirm={confirmLayerDelete} />
       {showVariantSwitcher && <PrototypeSwitcher current={current} onChange={changeVariant} />}

@@ -1,4 +1,8 @@
-import type { CSSProperties } from "react";
+import {
+  conditionsKey, validConditions, validKeyframes, validOrderedValue,
+  type KeyframeDefinition, type RuleConditions, type StyleDeclarations, type StyleRule,
+} from "./builder-styles.ts";
+export { resolveStyles, resolveStyleProperty, type StyleValues } from "./builder-styles.ts";
 
 export type Breakpoint = "base" | "tablet" | "mobile";
 
@@ -24,18 +28,18 @@ export type NodeContent = {
   title?: string;
 };
 
-export type StyleValues = CSSProperties & Partial<Record<`--${string}`, string | number>>;
-
 export type EditorNode = {
   childIds: string[];
   content: NodeContent;
   id: string;
   metadata?: Record<string, string | number | boolean>;
   parentId: string | null;
+  rules?: StyleRule[];
+  keyframes?: KeyframeDefinition[];
   styles: {
-    base: StyleValues;
-    mobile?: Partial<StyleValues>;
-    tablet?: Partial<StyleValues>;
+    base: StyleDeclarations;
+    mobile?: StyleDeclarations;
+    tablet?: StyleDeclarations;
   };
   type: BlockType;
   visible: boolean;
@@ -68,53 +72,13 @@ export function resolveHeadingLevel(node: EditorNode): HeadingLevel {
     ?? (node.metadata?.appearance === "hero-heading" ? "h1" : "h2");
 }
 
-const containerStyleDefaults: Record<string, StyleValues> = {
-  "split-content": { justifyContent: "center" },
-  "preset-card": { display: "grid", gap: "0.75rem" },
-  "preset-footer-navigation": { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "1rem" },
-  "preset-form": { display: "grid", gap: "0.75rem" },
-  "preset-links": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "1rem" },
-  "preset-quote": { display: "grid", gap: "1rem" },
-  "preset-stat": { display: "grid", gap: "0.5rem" },
-};
-
-function styleLayers(node: EditorNode, breakpoint: Breakpoint) {
-  const appearance = node.metadata?.appearance;
-  const defaults = node.type === "section" && node.metadata?.preset === "navigation"
-    ? { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" } as const
-    : typeof appearance === "string" && Object.hasOwn(containerStyleDefaults, appearance)
-      ? containerStyleDefaults[appearance] : undefined;
-  const layers: { source: Breakpoint | "default"; styles: StyleValues }[] = [
-    { source: "default", styles: defaults ?? {} },
-    { source: "base", styles: node.styles.base },
-  ];
-  if (breakpoint !== "base" && node.styles.tablet) layers.push({ source: "tablet", styles: node.styles.tablet });
-  if (breakpoint === "mobile" && node.styles.mobile) layers.push({ source: "mobile", styles: node.styles.mobile });
-  return layers;
-}
-
-export function resolveStyles(node: EditorNode, breakpoint: Breakpoint): StyleValues {
-  return styleLayers(node, breakpoint).reduce<StyleValues>((resolved, { styles }) => ({ ...resolved, ...styles }), {});
-}
-
-export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, property: keyof StyleValues) {
-  const [defaults, ...saved] = styleLayers(node, breakpoint);
-  let current = { source: defaults.source, value: defaults.styles[property] };
-  for (const { source, styles } of saved) {
-    if (!Object.hasOwn(styles, property)) continue;
-    const resolved = { source, value: styles[property] };
-    if (source === breakpoint) return { current: resolved, resetTo: current };
-    current = resolved;
-  }
-  return { current };
-}
-
 export type DocumentOperation =
   | { type: "node.insert"; pageId: string; parentId: string | null; index: number; node: EditorNode; descendants?: Record<string, EditorNode> }
   | { type: "node.move"; pageId: string; nodeId: string; parentId: string | null; index: number }
   | { type: "node.updateContent"; pageId: string; nodeId: string; content: Partial<NodeContent> }
-  | { type: "node.updateStyle"; pageId: string; nodeId: string; breakpoint: Breakpoint; styles: Partial<StyleValues> }
-  | { type: "node.resetStyle"; pageId: string; nodeId: string; breakpoint: Breakpoint; property: keyof StyleValues | readonly (keyof StyleValues)[] }
+  | { type: "node.updateStyle"; pageId: string; nodeId: string; breakpoint: Breakpoint; when?: RuleConditions; styles: StyleDeclarations }
+  | { type: "node.resetStyle"; pageId: string; nodeId: string; breakpoint: Breakpoint; when?: RuleConditions; property: keyof StyleDeclarations | readonly (keyof StyleDeclarations)[] }
+  | { type: "node.setKeyframes"; pageId: string; nodeId: string; name: string; stops: KeyframeDefinition["stops"] | null }
   | { type: "node.setVisibility"; pageId: string; nodeId: string; visible: boolean }
   | { type: "node.delete"; pageId: string; nodeId: string };
 
@@ -251,6 +215,37 @@ function updatePage(document: SiteDocument, pageId: string, update: (page: PageD
   };
 }
 
+function sameValue(a: unknown, b: unknown) {
+  return a === b || Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((entry, i) => entry === b[i]);
+}
+
+// Reuse the insert operation so the entire copy is one history entry.
+export function duplicateSubtree(page: PageDocument, node: EditorNode, newId: () => string):
+  Extract<DocumentOperation, { type: "node.insert" }> {
+  const ids = new Map<string, string>();
+  function allocate(id: string) {
+    ids.set(id, newId());
+    page.nodes[id].childIds.forEach(allocate);
+  }
+  allocate(node.id);
+  const copies = new Map<string, EditorNode>();
+  for (const [id, copyId] of ids) {
+    const copy = structuredClone(page.nodes[id]);
+    copy.id = copyId;
+    if (copy.parentId !== null) copy.parentId = ids.get(copy.parentId) ?? copy.parentId;
+    copy.childIds = copy.childIds.map(child => ids.get(child)!);
+    for (const rule of copy.rules ?? []) {
+      const container = rule.when.container;
+      if (container) container.nodeId = ids.get(container.nodeId) ?? container.nodeId;
+    }
+    copies.set(copyId, copy);
+  }
+  const root = copies.get(ids.get(node.id)!)!;
+  copies.delete(root.id);
+  return { type: "node.insert", pageId: page.id, node: root, descendants: Object.fromEntries(copies),
+    parentId: node.parentId, index: siblingsAt(page, node.parentId).indexOf(node.id) + 1 };
+}
+
 export function applyDocumentOperation(document: SiteDocument, operation: DocumentOperation): SiteDocument {
   const page = pageFor(document, operation.pageId);
 
@@ -299,8 +294,12 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
     case "node.resetStyle": {
       const node = page.nodes[operation.nodeId];
       if (!Object.hasOwn(page.nodes, operation.nodeId)) throw new Error(`Node ${operation.nodeId} was not found`);
-      const { breakpoint } = operation;
-      const current = node.styles[breakpoint] ?? {};
+      const { breakpoint, when } = operation;
+      if (when && !validConditions(when)) throw new Error("Invalid style conditions");
+      const conditional = conditionsKey(when) !== conditionsKey();
+      const rules = node.rules ?? [];
+      const index = conditional ? rules.findIndex(rule => rule.breakpoint === breakpoint && conditionsKey(rule.when) === conditionsKey(when)) : -1;
+      const current = (conditional ? rules[index]?.styles : node.styles[breakpoint]) ?? {};
       const next = { ...current };
       if (operation.type === "node.resetStyle") {
         const properties = typeof operation.property === "string" ? [operation.property] : operation.property;
@@ -308,12 +307,40 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
         for (const key of properties) delete next[key];
       } else {
         const changes = Object.entries(operation.styles).filter(([key, value]) =>
-          value !== undefined && current[key as keyof StyleValues] !== value);
+          value !== undefined && !sameValue(current[key as keyof StyleDeclarations], value));
+        if (changes.some(([key, value]) => Array.isArray(value) && !validOrderedValue(key, value))) throw new Error("Invalid ordered style");
         if (!changes.length) return document;
         Object.assign(next, Object.fromEntries(changes));
       }
-      const styles = { ...node.styles, [breakpoint]: next };
-      return updatePage(document, page.id, (current) => ({ ...current, nodes: { ...current.nodes, [node.id]: { ...node, styles } } }));
+      let updated: EditorNode;
+      if (conditional && when) {
+        const nextRules = [...rules];
+        const rule = { breakpoint, when, styles: next };
+        if (index < 0) nextRules.push(rule);
+        else if (Object.keys(next).length) nextRules[index] = rule;
+        else nextRules.splice(index, 1);
+        updated = { ...node, rules: nextRules };
+      } else {
+        updated = { ...node, styles: { ...node.styles, [breakpoint]: next } };
+      }
+      return updatePage(document, page.id, current => ({ ...current, nodes: { ...current.nodes, [node.id]: updated } }));
+    }
+    case "node.setKeyframes": {
+      if (!Object.hasOwn(page.nodes, operation.nodeId)) throw new Error("Missing animation owner");
+      const node = page.nodes[operation.nodeId];
+      const keyframes = [...node.keyframes ?? []];
+      const index = keyframes.findIndex(def => def.name === operation.name);
+      if (operation.stops === null) {
+        if (index < 0) return document;
+        keyframes.splice(index, 1);
+      } else {
+        const definition = { name: operation.name, stops: operation.stops };
+        if (!validKeyframes(definition)) throw new Error("Invalid keyframe definition");
+        keyframes.splice(index < 0 ? keyframes.length : index, Number(index >= 0), definition);
+      }
+      return updatePage(document, page.id, current => ({
+        ...current, nodes: { ...current.nodes, [node.id]: { ...node, keyframes } },
+      }));
     }
     case "node.setVisibility": {
       const node = page.nodes[operation.nodeId];

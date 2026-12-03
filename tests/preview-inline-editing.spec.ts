@@ -108,7 +108,7 @@ test("Hero button label and link are editable without navigation", async ({ page
   const original = "Explore our work ↗";
   const url = page.url();
   const openLink = async () => {
-    await button.getByRole("button", { name: "Edit button link" }).click();
+    await page.getByRole("button", { name: "Edit button link" }).click();
     return page.getByRole("dialog", { name: "Button link" });
   };
 
@@ -817,7 +817,7 @@ test("Appearance styles the visible Section, Card, and Button surfaces and stays
   await field("Custom shadow").fill("0 4px 12px rgb(0 0 0 / 30%)");
   await expect(page.getByRole("button", { name: "Subtle", exact: true })).toHaveAttribute("aria-pressed", "false");
   await expect(section).toHaveCSS("box-shadow", "rgba(0, 0, 0, 0.3) 0px 4px 12px 0px");
-  await expect(section).toHaveCSS("outline-width", "2px");
+  await expect(page.locator(`[data-chrome-for="${sectionId}"]`)).toHaveCSS("outline-width", "2px");
 
   const scroll = page.locator('[data-slot="scroll-area-viewport"]').filter({ has: inspector });
   const divider = page.locator("#inspector").locator('xpath=preceding-sibling::*[@role="separator"][1]');
@@ -929,7 +929,7 @@ test("Image appearance inherits across breakpoints and keeps edits and resets th
   }));
 
   await selectImage();
-  await image.getByRole("button", { name: "Edit image", exact: true }).click();
+  await page.getByRole("button", { name: "Edit image", exact: true }).click();
   const replace = page.getByRole("dialog", { name: "Replace image" });
   await replace.getByRole("textbox", { name: "Image URL" }).fill("/portrait-framing.svg");
   await replace.getByRole("button", { name: "Apply", exact: true }).click();

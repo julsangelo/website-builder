@@ -1,3 +1,5 @@
+import { conditionsKey, type RuleConditions } from "@/lib/builder-styles";
+import { useStyleEnvironment } from "./preview-conditions";
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, RotateCcw } from "lucide-react";
 
@@ -101,8 +103,9 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
   onReset: () => void;
   children: ReactNode;
 }) {
-  const values = properties.map((property) => ({ property, ...resolveStyleProperty(node, breakpoint, property) }));
-  const mixed = values.some(({ current }) => current.source !== values[0].current.source);
+  const environment = useStyleEnvironment(node.id);
+  const values = properties.map((property) => ({ property, ...resolveStyleProperty(node, breakpoint, property, environment) }));
+  const mixed = values.some(({ current }) => current.source !== values[0].current.source || conditionsKey(current.when) !== conditionsKey(values[0].current.when));
   const resetOutcomes = values.flatMap(({ property, resetTo }) => {
     if (!resetTo) return [];
     const name = properties.length === 1 ? label : propertyLabel(property);
@@ -113,8 +116,12 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
     return [`Restore ${source} ${name.toLowerCase()} · ${value}`];
   });
   const resetLabel = resetOutcomes.join(". ");
-  function sourceLabel(source: Breakpoint | "default") {
+  function sourceLabel(source: Breakpoint | "default", when?: RuleConditions) {
     if (source === "default") return "Default";
+    if (when) {
+      const conditions = [when.state, when.colorScheme, when.contrast && when.contrast + " contrast", when.container && "container query"].filter(Boolean);
+      return `From ${deviceNames[source]} · ${conditions.join(", ")}`;
+    }
     return `${source === breakpoint ? "Changed on" : "From"} ${deviceNames[source]}`;
   }
 
@@ -126,7 +133,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
       {(mixed || values[0].current.source !== "default") && (
         <div className={`ml-auto flex items-center gap-x-1 text-[10px] leading-tight text-zinc-600 ${inline
           ? "col-span-full row-start-2" : ""}`}>
-          <span>{mixed ? "Mixed sources" : sourceLabel(values[0].current.source)}</span>
+          <span>{mixed ? "Mixed sources" : sourceLabel(values[0].current.source, values[0].current.when)}</span>
           {resetLabel && (
             <Tooltip>
               <TooltipTrigger aria-label={resetLabel} className="size-6 text-zinc-600 hover:text-orange-600"
