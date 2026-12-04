@@ -1,7 +1,7 @@
 import { openAdvanced, restoreStyle, scrollPastHeading, stylePanel } from "./inspector-controls";
 import { expect, test, type Page } from "@playwright/test";
 
-import { buildSection, sectionPresets } from "../src/lib/builder-presets";
+import { buildSection, createBlock, sectionPresets } from "../src/lib/builder-presets";
 import { editorStorageKey, emptyDocument } from "../src/lib/builder-storage";
 
 function savedStatus(page: Page) {
@@ -613,7 +613,7 @@ test("Text and Button typography updates owned preview text and the heading stay
   await expect.poll(() => page.locator("#inspector").evaluate((panel) => panel.clientWidth)).toBe(240);
   const textControls = typography.locator("xpath=ancestor::section[1]");
   await expect(textControls.locator(':scope > div > [role="group"]')).toHaveText([
-    /^Font/, /^Weight/, /^Size/, /^Line spacing/, /^Letter spacing/, /^Text color/, /^Alignment/, /^Decoration/, /^Capitalization/, /^Wrapping/,
+    /^Font/, /^Weight/, /^Size/, /^Line spacing/, /^Letter spacing/, /^Text color/, /^Alignment/, /^Text indent/, /^Word spacing/,
   ]);
   await expect(option("Style")).toHaveCount(0);
   const font = option("Font");
@@ -715,6 +715,140 @@ test("Text and Button typography updates owned preview text and the heading stay
     const [header, viewport] = await Promise.all([typography.boundingBox(), scroll.boundingBox()]);
     return Math.abs(header!.y - viewport!.y);
   }).toBeLessThan(2);
+});
+
+test("constrained typography reaches heading, paragraph, button label and native input text", async ({ page }) => {
+  const headingText = "AV AV AV · A long heading that wraps across several lines when the available space is limited";
+  const paragraphText = "CounterrevolutionariesCounterrevolutionaries and a long second phrase for testing mixed text مرحبا بالعالم";
+  const buttonText = "Open the complete collection of saved projects";
+  const inputText = "Enter the complete name of your organization here";
+  const blocks = [
+    createBlock("type-heading", "heading", { title: headingText }),
+    createBlock("type-paragraph", "text", { body: paragraphText }),
+    createBlock("type-button", "button", { buttonLabel: buttonText }),
+    createBlock("type-input", "input", { body: inputText }),
+  ];
+  for (const block of blocks) block.styles = { base: { width: "220px", fontSize: "22px", lineHeight: "24px" } };
+  const document = {
+    ...emptyDocument,
+    pages: [{ id: "studio", name: "Studio", title: "Studio", slug: "studio", rootIds: blocks.map(({ id }) => id),
+      nodes: Object.fromEntries(blocks.map(block => [block.id, block])) }],
+  };
+  await page.evaluate(({ key, document }) => localStorage.setItem(key, JSON.stringify({ document, selectedPageId: "studio" })),
+    { key: editorStorageKey, document });
+  await page.reload();
+  await expect(savedStatus(page)).toBeVisible();
+
+  const selectLayer = (id: string) => page.locator(`[data-layer-node-id="${id}"]`).getByRole("button").first().click();
+  const textbox = (name: string) => stylePanel(page).getByRole("textbox", { name, exact: true });
+  const choice = (name: string) => stylePanel(page).getByRole("combobox", { name, exact: true });
+  const target = (id: string) => page.locator(`article [data-node-id="${id}"]`);
+  const desktop = page.getByRole("button", { name: "Desktop viewport" });
+  const mobile = page.getByRole("button", { name: "Mobile viewport" });
+
+  await selectLayer("type-heading");
+  const heading = target("type-heading").getByRole("heading");
+  await expect(choice("Font features")).toHaveCount(0);
+  const font = choice("Font");
+  await font.fill("Times");
+  await font.press("ArrowDown");
+  await font.press("Enter");
+  await expect(font).toHaveValue("Times New Roman");
+  await expect(heading).toHaveCSS("font-family", '"Times New Roman", serif');
+  await choice("Font features").selectOption("none");
+  await expect(heading).toHaveCSS("font-kerning", "none");
+  const pairWidth = () => heading.evaluate((element) => {
+    const range = element.ownerDocument.createRange();
+    range.setStart(element.firstChild!, 0);
+    range.setEnd(element.firstChild!, 2);
+    return range.getBoundingClientRect().width;
+  });
+  const unkerned = await pairWidth();
+  await choice("Font features").selectOption("normal");
+  await expect(heading).toHaveCSS("font-kerning", "normal");
+  expect(await pairWidth()).toBeLessThan(unkerned);
+  await choice("Wrapping").selectOption("balance");
+  await expect(heading).toHaveCSS("text-wrap-style", "balance");
+  await expect(heading).toHaveCSS("white-space", "pre-wrap");
+  await textbox("Line clamp").fill("2");
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "2");
+  expect(await heading.evaluate(element => element.clientHeight)).toBe(48);
+  expect(await heading.evaluate(element => element.scrollHeight)).toBeGreaterThan(48);
+
+  await mobile.click();
+  await textbox("Line clamp").fill("1");
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "1");
+  await desktop.click();
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "2");
+  await mobile.click();
+  await restoreStyle(stylePanel(page), "Line clamp").click();
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "2");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "1");
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "2");
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await mobile.click();
+  await expect(heading).toHaveCSS("-webkit-line-clamp", "2");
+  await expect(heading).toHaveCSS("font-kerning", "normal");
+  await desktop.click();
+
+  await selectLayer("type-paragraph");
+  const paragraph = target("type-paragraph").locator("p");
+  await choice("Word break").selectOption("break-all");
+  await textbox("Text indent").fill("10px");
+  await textbox("Word spacing").fill("3px");
+  await choice("Language flow").selectOption("rtl");
+  await expect(paragraph).toHaveCSS("word-break", "break-all");
+  await expect(paragraph).toHaveCSS("text-indent", "10px");
+  await expect(paragraph).toHaveCSS("word-spacing", "3px");
+  await expect(paragraph).toHaveCSS("direction", "rtl");
+  const wrappedHeight = await paragraph.evaluate(element => element.clientHeight);
+  await choice("Wrapping").selectOption("nowrap");
+  await choice("Text overflow").selectOption("ellipsis");
+  await expect(paragraph).toHaveCSS("text-overflow", "ellipsis");
+  await expect(paragraph).toHaveCSS("overflow-x", "hidden");
+  expect(await paragraph.evaluate(element => element.clientHeight)).toBeLessThan(wrappedHeight);
+  expect(await paragraph.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+
+  await selectLayer("type-button");
+  await textbox("Line clamp").fill("2");
+  const buttonLabel = target("type-button").getByText(buttonText, { exact: true });
+  await expect(buttonLabel).toHaveCSS("-webkit-line-clamp", "2");
+  expect(await buttonLabel.evaluate(element => element.clientHeight)).toBe(48);
+  expect(await buttonLabel.evaluate(element => element.scrollHeight)).toBeGreaterThan(48);
+  await textbox("Line clamp").fill("None");
+  await choice("Text overflow").selectOption("ellipsis");
+  await expect(buttonLabel).toHaveCSS("text-overflow", "ellipsis");
+  expect(await buttonLabel.evaluate(element => element.scrollWidth - element.clientWidth)).toBeGreaterThan(0);
+  await buttonLabel.dblclick();
+  await expect(target("type-button").getByRole("textbox")).toHaveJSProperty("tagName", "INPUT");
+  await target("type-button").getByRole("textbox").press("Escape");
+
+  await selectLayer("type-input");
+  const input = target("type-input").getByRole("textbox");
+  for (const name of ["Wrapping", "Word break", "Line clamp"]) {
+    await expect(stylePanel(page).getByRole("group", { name, exact: true })).toHaveCount(0);
+  }
+  await textbox("Text color").fill("#aa3300");
+  await textbox("Text color alpha").fill("50");
+  await choice("Capitalization").selectOption("uppercase");
+  await choice("Text overflow").selectOption("ellipsis");
+  await expect(input).toHaveCSS("font-size", "22px");
+  await expect(input).toHaveCSS("text-transform", "uppercase");
+  await expect(input).toHaveCSS("text-overflow", "ellipsis");
+  await expect.poll(() => input.evaluate(element => {
+    const color = getComputedStyle(element).color;
+    return { translucent: /(?:\/|,) 0\.5\)$/.test(color), placeholder: getComputedStyle(element, "::placeholder").color === color };
+  })).toEqual({ translucent: true, placeholder: true });
+  await input.fill(inputText);
+  await expect(input).toHaveCSS("text-overflow", "clip");
+  await input.press("End");
+  await expect(input).toHaveJSProperty("selectionStart", inputText.length);
+  await expect(input).toHaveValue(inputText);
+  await input.blur();
+  await expect(input).toHaveCSS("text-overflow", "ellipsis");
 });
 
 test("a font can be picked by pointer inside the compact Inspector", async ({ page }) => {

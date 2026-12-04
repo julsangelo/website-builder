@@ -70,6 +70,9 @@ export function previewStyles(node: EditorNode, resolved: StyleValues, parentLay
     const itemProperty = property.startsWith("--") || itemProperties.has(property) || itemPrefixes.some(prefix => property.startsWith(prefix));
     const glyphProperty = textProperties.has(property) || property.startsWith("font") || property.startsWith("text");
     const target = itemProperty ? item : glyphProperty && hasText ? text : surface;
+    // Input text has its own single-line formatting context. Ignore saved
+    // multiline declarations here while retaining them in the document.
+    if (target === text && node.type === "input" && ["whiteSpace", "wordBreak", "overflowWrap", "hyphens", "lineClamp", "WebkitLineClamp", "textWrap", "textWrapMode", "textWrapStyle"].includes(property)) continue;
     Object.assign(target, { [property]: value });
   }
   if (typeof surface.backgroundImage === "string" && /^(?:https?:\/\/|\/)/i.test(surface.backgroundImage)) {

@@ -9,6 +9,24 @@ import type { HeadingLevel, NodeContent } from "@/lib/builder-document";
 type TextField = "title" | "body" | "buttonLabel";
 type TextInput = HTMLInputElement | HTMLTextAreaElement;
 
+export function lineClampCount(style?: CSSProperties) {
+  const value = String(style?.WebkitLineClamp ?? style?.lineClamp ?? "").trim();
+  return /^[1-9]\d*$/.test(value) ? value : undefined;
+}
+
+export function textFlowStyle(style?: CSSProperties, inline = false): CSSProperties | undefined {
+  if (style?.wordBreak && style.overflowWrap === undefined) style = { ...style, overflowWrap: "normal" };
+  const clamp = lineClampCount(style);
+  if (clamp) return {
+    ...style, display: "-webkit-box", WebkitBoxOrient: "vertical", WebkitLineClamp: clamp,
+    whiteSpace: style?.whiteSpace ?? "pre-wrap", minWidth: 0, overflowX: "hidden", overflowY: "hidden",
+  };
+  if (style?.textOverflow === "ellipsis" || style?.textOverflow === "clip") {
+    return { ...style, display: inline ? "block" : style.display, whiteSpace: style.whiteSpace ?? "nowrap", minWidth: 0, overflowX: "hidden" };
+  }
+  return style;
+}
+
 export function PreviewText({
   as: Element = "span", className = "", field, label, multiline = true, selected, style, surface, focusable, value = "", onCommit,
 }: {
@@ -95,7 +113,7 @@ export function PreviewText({
           begin();
         }
       }}
-      style={style}
+      style={session ? { ...style, lineClamp: undefined, WebkitLineClamp: undefined } : textFlowStyle(style, Element === "span")}
       tabIndex={(selected || focusable) && !session ? 0 : undefined}
     >
       {session ? multiline

@@ -42,20 +42,52 @@ export function ownsText(node: EditorNode) {
 }
 
 
-const advancedFields = [
+const textEffects = [
   ["textDecorationLine", "Decoration", [
     ["none", "None"], ["underline", "Underline"], ["overline", "Overline"], ["line-through", "Strikethrough"],
   ]],
   ["textTransform", "Capitalization", [
-    ["none", "None"], ["uppercase", "Uppercase"], ["lowercase", "Lowercase"], ["capitalize", "Capitalize"],
-  ]],
-  ["whiteSpace", "Wrapping", [
-    ["normal", "Wrap"], ["pre-wrap", "Wrap (keep breaks)"], ["pre", "No wrap (keep breaks)"], ["nowrap", "No wrap"],
+    ["none", "Original"], ["uppercase", "Uppercase"], ["lowercase", "Lowercase"], ["capitalize", "Capitalize"],
   ]],
 ] as const;
 
 type TypographyProperty = "fontFamily" | "fontWeight" | "fontSize" | "lineHeight" | "color" | "textAlign" | "fontStyle" | "letterSpacing"
-  | typeof advancedFields[number][0];
+  | "textIndent" | "wordSpacing" | "whiteSpace" | "textWrapStyle" | "wordBreak" | "textOverflow" | "WebkitLineClamp"
+  | "direction" | "fontKerning" | typeof textEffects[number][0];
+
+const wrapOptions = [
+  ["normal", "Wrap"], ["pre-wrap", "Wrap (keep breaks)"], ["balance", "Balance"],
+  ["pre", "No wrap (keep breaks)"], ["nowrap", "No wrap"],
+] as const;
+
+// Known local faces from the picker with kerning pairs. Custom stacks may
+// resolve to a different font on each device.
+const kerningFamilies = new Set(["Arial, sans-serif", "Georgia, serif", '"Times New Roman", serif', "Verdana, sans-serif"]);
+const editableAlpha = /^rgb\(from (.+) r g b \/ ([\d.]+)%\)$/i;
+
+function textPaint(color: string | undefined) {
+  const edited = color?.match(editableAlpha);
+  if (edited) return { base: edited[1], alpha: edited[2] };
+  const hex = color?.match(/^#([\da-f]{6})([\da-f]{2})?$|^#([\da-f]{3})([\da-f])?$/i);
+  if (hex) {
+    const base = "#" + (hex[1] ?? [...hex[3]].map(digit => digit.repeat(2)).join(""));
+    const alpha = parseInt(hex[2] ?? hex[4]?.repeat(2) ?? "ff", 16) / 255 * 100;
+    return { base, alpha: String(Number(alpha.toFixed(2))) };
+  }
+  if (color?.toLowerCase() === "transparent") return { base: "#000000", alpha: "0" };
+  const functionalAlpha = color?.match(/(?:\/\s*|^rgba?\([^,]+,[^,]+,[^,]+,\s*|^hsla?\([^,]+,[^,]+,[^,]+,\s*)([\d.]+)(%?)\s*\)$/i);
+  if (functionalAlpha && color) {
+    const alpha = Number(functionalAlpha[1]) * (functionalAlpha[2] ? 1 : 100);
+    return { base: color, alpha: String(Math.min(100, alpha)) };
+  }
+  return { base: color ?? "currentColor", alpha: undefined };
+}
+
+function withAlpha(base: string, alpha: string | undefined) {
+  if (alpha !== undefined && /^(inherit|initial|unset|revert|revert-layer)$/i.test(base)) base = "currentColor";
+  return alpha === undefined || (Number(alpha) === 100 && /^#[\da-f]{6}$/i.test(base))
+    ? base : `rgb(from ${base} r g b / ${alpha}%)`;
+}
 
 const selectClass = "h-8 min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-2 focus-visible:outline-ring";
 const fonts = [
@@ -162,17 +194,18 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
   breakpoint: Breakpoint;
   node: EditorNode;
   onChange: (styles: Partial<StyleValues>) => void;
-  onReset: (property: TypographyProperty) => void;
+  onReset: (property: TypographyProperty | readonly TypographyProperty[]) => void;
 }) {
   const id = useId();
   const environment = useStyleEnvironment(node.id);
   const styles = resolveStyles(node, breakpoint, environment);
   const fieldId = (property: TypographyProperty) => id + "-" + property;
 
-  function field(property: TypographyProperty, label: string, children: ReactNode, controlId?: string) {
+  function field(property: TypographyProperty, label: string, children: ReactNode, controlId?: string,
+    properties: readonly TypographyProperty[] = [property]) {
     return (
-      <InspectorField key={property} compactPair={["fontWeight", "fontSize", "lineHeight", "letterSpacing", "whiteSpace", "textTransform", "textDecorationLine"].includes(property)} id={controlId} label={label} properties={[property]} node={node}
-        breakpoint={breakpoint} onReset={() => onReset(property)}>
+      <InspectorField key={property} compactPair={["fontWeight", "fontSize", "lineHeight", "letterSpacing", "textIndent", "wordSpacing"].includes(property)} id={controlId} label={label} properties={properties} node={node}
+        breakpoint={breakpoint} onReset={() => onReset(properties.length === 1 ? property : properties)}>
         {children}
       </InspectorField>
     );
@@ -181,24 +214,28 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
   function raw(property: TypographyProperty, hint: string, controlId = fieldId(property)) {
     return (
       <CssValueInput id={controlId} property={property} hint={hint} value={styles[property]}
-        pixelUnits={property === "fontSize" || property === "letterSpacing"}
+        pixelUnits={["fontSize", "letterSpacing", "textIndent", "wordSpacing"].includes(property)}
         onChange={(value) => onChange({ [property]: value })} />
     );
   }
 
-  function select(property: TypographyProperty, label: string, options: readonly (readonly [string, string])[]) {
-    const value = String(styles[property] ?? "");
+  function select(property: TypographyProperty, label: string, options: readonly (readonly [string, string])[],
+    value = String(styles[property] ?? ""), change = (value: string) => onChange({ [property]: value }),
+    properties?: readonly TypographyProperty[]) {
     return field(property, label, (
       <select className={selectClass + " w-full"} id={fieldId(property)} value={value}
-        onChange={(event) => onChange({ [property]: event.target.value })}>
+        onChange={(event) => change(event.target.value)}>
         <option disabled value="">Default</option>
         {value && !options.some(([option]) => value === option) && <option value={value}>Custom · {value}</option>}
         {options.map(([option, name]) => <option key={option} value={option}>{name}</option>)}
       </select>
-    ), fieldId(property));
+    ), fieldId(property), properties);
   }
 
   const color = styles.color;
+  const paint = textPaint(color);
+  const multiline = node.type !== "input";
+  const balance = styles.textWrapStyle === "balance" && !["pre", "nowrap"].includes(styles.whiteSpace ?? "");
   const alignment = styles.textAlign;
   const weight = String(styles.fontWeight ?? "");
   const namedWeight = weight.toLowerCase();
@@ -223,10 +260,15 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
             style={{ backgroundColor: color }}>
             <input type="color" aria-label="Pick text color" title="Pick text color"
               className="absolute inset-0 size-full cursor-pointer opacity-0"
-              value={color && /^#[\da-f]{6}$/i.test(color) ? color : "#000000"}
-              onInput={(event) => onChange({ color: event.currentTarget.value })} />
+              value={/^#[\da-f]{6}$/i.test(paint.base) ? paint.base : "#000000"}
+              onInput={(event) => onChange({ color: withAlpha(event.currentTarget.value, paint.alpha) })} />
           </div>
           <div className="min-w-0 flex-1">{raw("color", "Enter a color such as #275d38 or red.")}</div>
+          <div className="flex w-[4.5rem] shrink-0 items-center rounded-lg border border-input bg-zinc-50 pr-1 text-xs">
+            <InspectorNumber label="Text color alpha" value={paint.alpha ?? ""} placeholder="Auto" max={100}
+              onChange={(alpha) => onChange({ color: withAlpha(paint.base, alpha) })} />
+            <span aria-hidden="true">%</span>
+          </div>
         </div>
       ), fieldId("color"))}
       {field("textAlign", "Alignment", <>
@@ -235,7 +277,31 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
         {alignment && !alignmentOptions.some(({ value }) => value === alignment) &&
           <p className="wrap-anywhere text-xs text-zinc-500">{alignment}</p>}
       </>)}
-      {advancedFields.filter(([property]) => property !== "whiteSpace" || node.type !== "input").map(([property, label, options]) => select(property, label, options))}
+      {field("textIndent", "Text indent", raw("textIndent", "Enter a length or percentage such as 1em or 5%."), fieldId("textIndent"))}
+      {field("wordSpacing", "Word spacing", raw("wordSpacing", "Enter a length such as 2px, or normal."), fieldId("wordSpacing"))}
+      <fieldset className="min-w-0 rounded-lg bg-zinc-50 p-2">
+        <legend className="px-1 text-xs font-medium text-zinc-700">Text flow &amp; features</legend>
+        <div className="grid min-w-0 grid-cols-2 gap-2">
+          {multiline && select("whiteSpace", "Wrapping", wrapOptions, balance ? "balance" : styles.whiteSpace ?? "",
+            (value) => {
+              if (value === "balance") onChange({ whiteSpace: "pre-wrap", textWrapStyle: "balance" });
+              else onChange({ whiteSpace: value as StyleValues["whiteSpace"], ...(styles.textWrapStyle === "balance" && { textWrapStyle: "auto" }) });
+            }, ["whiteSpace", "textWrapStyle"])}
+          {multiline && select("wordBreak", "Word break", [["normal", "Normal"], ["break-all", "Break all"], ["keep-all", "Keep all"]])}
+          {select("textOverflow", "Text overflow", [["clip", "Clip"], ["ellipsis", "Ellipsis"]])}
+          {multiline && field("WebkitLineClamp", "Line clamp", (
+            <CssValueInput id={fieldId("WebkitLineClamp")} property="WebkitLineClamp"
+              value={styles.WebkitLineClamp ?? styles.lineClamp} displayValue={String(styles.WebkitLineClamp ?? styles.lineClamp ?? "None")}
+              normalize={(value) => /^none$/i.test(value) ? "none" : /^[1-9]\d*$/.test(value) ? value : undefined}
+              hint="Enter None or a positive whole number."
+              onChange={(value) => onChange({ WebkitLineClamp: value })} />
+          ), fieldId("WebkitLineClamp"))}
+          {textEffects.map(([property, label, options]) => select(property, label, options))}
+          {select("direction", "Language flow", [["inherit", "Inherit"], ["ltr", "Left to right"], ["rtl", "Right to left"]], styles.direction ?? "inherit")}
+          {(kerningFamilies.has(styles.fontFamily ?? "") || styles.fontKerning !== undefined) &&
+            select("fontKerning", "Font features", [["auto", "Automatic kerning"], ["normal", "Kerning on"], ["none", "Kerning off"]], styles.fontKerning ?? "auto")}
+        </div>
+      </fieldset>
       <AdvancedControls>
         {select("fontStyle", "Style", [["normal", "Normal"], ["italic", "Italic"]])}
         {([

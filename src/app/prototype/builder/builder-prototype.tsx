@@ -110,7 +110,7 @@ import { useStyleNavigation } from "./style-navigation";
 import { AppearanceInspector } from "./appearance-inspector";
 import { LayoutInspector } from "./layout-inspector";
 import { containerLayout } from "./layout-context";
-import { ButtonLinkControl, PreviewText } from "./preview-content";
+import { ButtonLinkControl, lineClampCount, PreviewText, textFlowStyle } from "./preview-content";
 import { defaultImageFit, PreviewImage, type ImageEdit } from "./preview-image";
 import { ownsText, TypographyInspector } from "./typography-inspector";
 import {
@@ -1452,26 +1452,32 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
   const { itemStyle, surfaceStyle, textStyle, objectFit, objectPosition } =
     previewStyles(node, style, parentLayout);
   const hasButton = node.type === "button" || node.type === "card" || node.type === "form" || node.type === "navigation";
+  const clamped = !!lineClampCount(textStyle);
   const updateContent = (content: NodeContent) => actions.updateBlockContent(node.id, content);
   const text = (
     field: "title" | "body" | "buttonLabel",
     as: "heading" | "p" | "span",
     className?: string,
-  ) => (
-    <PreviewText
+  ) => {
+    const buttonLabel = field === "buttonLabel";
+    const separateLabel = buttonLabel && (clamped || textStyle.textOverflow !== undefined);
+    const preview = <PreviewText
       as={as === "heading" ? resolveHeadingLevel(node) : as}
-      className={className}
+      className={separateLabel ? "block min-w-0 max-w-full" : className}
       field={field}
-      surface={node.type === "button"}
+      surface={node.type === "button" && !separateLabel}
       focusable={node.type === "button" && node.rules?.some(rule => rule.when.state?.startsWith("focus"))}
-      label={field === "buttonLabel" ? "Button label" : nodeDetails(node).label}
-      multiline={field !== "buttonLabel"}
+      label={buttonLabel ? "Button label" : nodeDetails(node).label}
+      multiline={!buttonLabel}
       onCommit={updateContent}
       selected={actions.selectedNode?.id === node.id}
-      style={node.type === "button" ? { ...surfaceStyle, ...textStyle } : textStyle}
+      style={node.type === "button" && !separateLabel ? { ...surfaceStyle, ...textStyle } : textStyle}
       value={content[field]}
-    />
-  );
+    />;
+    return separateLabel ? <span className={`${className ?? ""} min-w-0 max-w-full`}
+      data-style-surface={node.type === "button" ? "" : undefined}
+      style={node.type === "button" ? surfaceStyle : undefined}>{preview}</span> : preview;
+  };
   const frame = (className: string, body?: ReactNode, nested: ReactNode = children) => (
     <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible)} hasButton={hasButton} move={move} node={node} style={itemStyle}>
       {node.keyframes?.length ? <PreviewKeyframes node={node} /> : null}
@@ -1561,10 +1567,16 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
       return frame("bg-white p-8", <Card className="border border-zinc-200 shadow-none"><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardContent><div className="h-2 w-3/4 rounded-full bg-zinc-200" /></CardContent></Card>);
     case "grid":
       return frame("min-w-0 bg-white p-6");
-    case "heading":
-      return frame("rounded-xl bg-white", text("title", "heading", "px-8 py-10 text-4xl font-semibold tracking-[-0.04em] text-zinc-900 max-w-[52rem]"));
-    case "text":
-      return frame("rounded-xl bg-white", text("body", "p", "px-8 py-6 text-base leading-7 text-zinc-600 max-w-[46rem]"));
+    case "heading": {
+      const padding = "px-8 py-10 max-w-[52rem]";
+      const heading = text("title", "heading", `text-4xl font-semibold tracking-[-0.04em] text-zinc-900 ${clamped ? "" : padding}`);
+      return frame("rounded-xl bg-white", clamped ? <div className={padding}>{heading}</div> : heading);
+    }
+    case "text": {
+      const padding = "px-8 py-6 max-w-[46rem]";
+      const paragraph = text("body", "p", `text-base leading-7 text-zinc-600 ${clamped ? "" : padding}`);
+      return frame("rounded-xl bg-white", clamped ? <div className={padding}>{paragraph}</div> : paragraph);
+    }
     case "button":
       return frame("inline-flex max-w-full", text("buttonLabel", "span", buttonVariants({ className: "inline-block h-auto min-h-8 w-full content-center bg-zinc-900 px-5 text-center text-sm text-white hover:bg-zinc-800" })));
     case "divider":
@@ -1576,15 +1588,20 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
     case "stat":
       return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white text-center shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="p-7">{text("title", "p", "text-5xl font-semibold tracking-[-0.05em] text-zinc-900")}{text("body", "p", "mt-2 text-sm text-zinc-500")}</CardContent></Card>);
     case "accordion":
-      return frame("bg-white p-6", <Accordion className="rounded-lg border border-zinc-200 px-4" defaultValue={["first"]} data-style-surface="" style={surfaceStyle}><AccordionItem value="first"><AccordionTrigger><span className="flex-1" style={textStyle}>{content.title}</span></AccordionTrigger><AccordionContent>{text("body", "p")}</AccordionContent></AccordionItem><AccordionItem value="second"><AccordionTrigger>How long does it take?</AccordionTrigger><AccordionContent>Timelines are shaped around your team, scope, and launch goals.</AccordionContent></AccordionItem></Accordion>);
+      return frame("bg-white p-6", <Accordion className="rounded-lg border border-zinc-200 px-4" defaultValue={["first"]} data-style-surface="" style={surfaceStyle}><AccordionItem value="first"><AccordionTrigger><span className="min-w-0 flex-1" style={textFlowStyle(textStyle, true)}>{content.title}</span></AccordionTrigger><AccordionContent>{text("body", "p")}</AccordionContent></AccordionItem><AccordionItem value="second"><AccordionTrigger>How long does it take?</AccordionTrigger><AccordionContent>Timelines are shaped around your team, scope, and launch goals.</AccordionContent></AccordionItem></Accordion>);
     case "form":
       return frame("bg-zinc-50 p-6", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardContent className="grid gap-3"><Input placeholder="Your name" /><Input placeholder="you@example.com" /><Input placeholder="How can we help?" /></CardContent><CardFooter>{text("buttonLabel", "span", buttonVariants())}</CardFooter></Card>);
     case "navigation":
       return frame("bg-white p-4", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-zinc-900")}<span className="flex gap-4 text-sm text-zinc-600"><span>Studio</span><span>Work</span><span>Journal</span></span>{text("buttonLabel", "span", buttonVariants({ size: "sm" }))}</CardContent></Card>);
     case "footer":
       return frame("bg-zinc-950 p-6", <Card className="border-zinc-800 bg-zinc-950 text-zinc-200 shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="flex items-center justify-between p-4">{text("title", "span", "font-semibold text-white")}{text("body", "span", "text-xs text-zinc-500")}</CardContent></Card>);
-    case "input":
-      return frame("rounded-md", <Input aria-label={content.body} data-style-surface="" placeholder={content.body} style={{ ...surfaceStyle, ...textStyle }} />);
+    case "input": {
+      const { textOverflow, ...glyphs } = textStyle;
+      const inputStyle: StyleValues = { ...surfaceStyle, ...glyphs, "--preview-text-overflow": textOverflow };
+      return frame("rounded-md", <Input aria-label={content.body} data-style-surface="" placeholder={content.body}
+        className={`${textOverflow ? "not-focus:[text-overflow:var(--preview-text-overflow)]" : ""} ${glyphs.color ? "placeholder:text-inherit" : ""}`}
+        style={inputStyle} />);
+    }
   }
 }
 
