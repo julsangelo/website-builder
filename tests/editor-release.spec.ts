@@ -1732,6 +1732,8 @@ test("sizes a button inside a card and preserves spacing through undo and reload
 
   const cardFrame = preview(page, card.id);
   const childFrame = preview(page, child.id);
+  const childSurface = childFrame.locator("[data-style-surface]");
+  const measure = () => childSurface.evaluate(element => (element as HTMLElement).offsetWidth);
   const layout = stylePanel(page).getByRole("button", { name: "Layout & size", exact: true }).locator("xpath=ancestor::section[1]");
   const choice = (axis: string, name: string) => button(layout.getByRole("group", { name: axis + " choices", exact: true }), name);
   const selectCard = () => button(row(page, card.id), "Sizing card").click();
@@ -1743,6 +1745,10 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(cardFrame).toHaveCSS("padding", "16px");
 
   await selectChild();
+  await expect(stylePanel(page).getByText("Inside Button", { exact: true })).toBeVisible();
+  await field(page, "Padding all sides").fill("9");
+  await expect(childSurface).toHaveCSS("padding", "9px");
+  await expect(cardFrame).toHaveCSS("padding", "16px");
   const fit = choice("Width", "Fit content");
   const fill = choice("Width", "Fill available space");
   const fixed = choice("Width", "Fixed size");
@@ -1753,11 +1759,15 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   const fitted = await childFrame.evaluate((element) => (element as HTMLElement).offsetWidth);
   expect(fitted).toBeGreaterThan(0);
   expect(fitted).toBeLessThan(446);
+  await expect.poll(measure).toBe(fitted);
   await fill.click();
   await expect(childFrame).toHaveCSS("width", "446px");
+  await expect.poll(measure).toBe(446);
   await fixed.click();
   await field(page, "Width value").fill("180");
   await expect(childFrame).toHaveCSS("width", "180px");
+  await expect.poll(measure).toBe(180);
+  test.info().annotations.push({ type: "Measured Button widths", description: `Fit ${fitted}px, Fill 446px, Fixed 180px` });
   await field(page, "Width value").fill("-10");
   await expect(field(page, "Width value")).toHaveAttribute("aria-invalid", "true");
   await expect(childFrame).toHaveCSS("width", "180px");
@@ -1788,6 +1798,10 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(cardFrame).toHaveCSS("padding", "16px");
   await button(page, "Undo").click();
   await expectPadding("24");
+  await button(page, "Redo").click();
+  await expect(cardFrame).toHaveCSS("padding", "16px");
+  await button(page, "Undo").click();
+  await expectPadding("24");
 
   await choice("Height", "Fixed size").click();
   await field(page, "Height value").fill("320");
@@ -1804,6 +1818,7 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(stylePanel(page).getByRole("group", { name: "Outer spacing (margin)", exact: true })).toBeVisible();
   await field(page, "Margin all sides").fill("-8");
   await expect(childFrame).toHaveCSS("margin", "-8px");
+  await expect(childSurface).toHaveCSS("padding", "9px");
   expect((await stored(page)).document.pages[0].nodes[child.id].styles.base).toMatchObject({ width: customWidth, margin: "-8px" });
 
   await page.reload();
@@ -1813,6 +1828,142 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(field(page, "Margin all sides")).toHaveValue("-8");
   await openAdvanced(page);
   await expect(advancedWidth).toHaveValue(customWidth);
+});
+
+test("image constraints, scroll-axis styles, sticky and overlapping siblings affect the preview", async ({ page }) => {
+  const { studio } = fixture([]);
+  const scroller = createBlock("scroller", "box");
+  scroller.metadata = { label: "Scroller", appearance: "preset-card" };
+  scroller.styles.base = { display: "block", width: "360px", height: "160px", padding: "0px", borderWidth: 0 };
+  const sticky = createBlock("sticky-heading", "heading");
+  sticky.styles.base = { height: "36px", backgroundColor: "white" };
+  const image = createBlock("ratio-image", "image", {
+    alt: "Ratio sample",
+    imageUrl: 'data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" width="400" height="400"%3E%3Crect width="400" height="400" fill="tan"/%3E%3C/svg%3E',
+  });
+  const overlay = createBlock("overlapping-heading", "heading");
+  overlay.styles.base = { position: "absolute", inset: "0 auto auto 0", width: "160px", height: "36px", backgroundColor: "pink" };
+  const spacer = createBlock("spacer", "divider");
+  spacer.styles.base = { width: "500px", maxWidth: "none", height: "300px" };
+  const children = [sticky, overlay, image, spacer];
+  for (const node of children) node.parentId = scroller.id;
+  scroller.childIds = children.map(node => node.id);
+  studio.rootIds = [scroller.id];
+  studio.nodes = Object.fromEntries([scroller, ...children].map(node => [node.id, node]));
+  await openEditor(page, [studio]);
+
+  const panel = stylePanel(page);
+  const select = (id: string) => row(page, id).locator("[data-layer-select]").click();
+  const combo = (name: string) => panel.getByRole("combobox", { name, exact: true });
+  await select(image.id);
+  await openAdvanced(page);
+  await field(panel, "Width").fill("300px");
+  await field(panel, "Min width").fill("180px");
+  await field(panel, "Max width").fill("240px");
+  await field(panel, "Aspect ratio").fill("2 / 1");
+  const imageElement = preview(page, image.id).getByRole("img");
+  await expect(imageElement).toHaveCSS("width", "240px");
+  await expect(imageElement).toHaveCSS("height", "120px");
+  await field(panel, "Width").fill("100px");
+  await expect(imageElement).toHaveCSS("width", "180px");
+  await expect(imageElement).toHaveCSS("height", "90px");
+  await field(panel, "Min height").fill("100px");
+  await expect(imageElement).toHaveCSS("height", "100px");
+  await field(panel, "Max height").fill("110px");
+  await field(panel, "Width").fill("240px");
+  await expect(imageElement).toHaveCSS("height", "110px");
+  await field(panel, "Max height").fill("");
+  await field(panel, "Max height").press("Enter");
+  await expect(imageElement).toHaveCSS("height", "120px");
+
+  await select(scroller.id);
+  const parent = preview(page, scroller.id);
+  const outerWidth = () => parent.evaluate(element => (element as HTMLElement).offsetWidth);
+  await field(panel, "Padding all sides").fill("10");
+  await combo("Box sizing").selectOption("content-box");
+  await expect.poll(outerWidth).toBe(380);
+  await combo("Box sizing").selectOption("border-box");
+  await expect.poll(outerWidth).toBe(360);
+  await field(panel, "Padding all sides").fill("0");
+  await combo("Overflow X").selectOption("hidden");
+  await combo("Overflow Y").selectOption("auto");
+  await combo("Isolation").selectOption("isolate");
+  await expect(parent).toHaveCSS("overflow-x", "hidden");
+  await expect(parent).toHaveCSS("overflow-y", "auto");
+  await expect(parent).toHaveCSS("isolation", "isolate");
+
+  await select(sticky.id);
+  await combo("Position").selectOption("static");
+  await expect(field(panel, "Top")).toHaveCount(0);
+  await combo("Position").selectOption("sticky");
+  await field(panel, "Top").fill("0");
+  await field(panel, "Z-index").fill("2");
+  const topSibling = () => parent.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return document.elementFromPoint(rect.left + 60, rect.top + 14)?.closest("[data-node-id]")?.getAttribute("data-node-id");
+  });
+  await expect.poll(topSibling).toBe(sticky.id);
+  await select(overlay.id);
+  await field(panel, "Z-index").fill("3");
+  await expect.poll(topSibling).toBe(overlay.id);
+
+  const stickyOffset = () => parent.evaluate((element, id) => {
+    const heading = element.querySelector(`[data-node-id="${id}"]`)!;
+    return Math.round(heading.getBoundingClientRect().top - element.getBoundingClientRect().top);
+  }, sticky.id);
+  await parent.evaluate(element => { element.scrollTop = 125; });
+  await expect.poll(() => parent.evaluate(element => element.scrollTop)).toBe(125);
+  await expect.poll(stickyOffset).toBe(0);
+
+  await select(sticky.id);
+  await combo("Position").selectOption("relative");
+  await combo("Float").selectOption("left");
+  await select(image.id);
+  await combo("Clear").selectOption("both");
+  await expect(preview(page, sticky.id)).toHaveCSS("float", "left");
+  await expect(preview(page, image.id)).toHaveCSS("clear", "both");
+  await select(scroller.id);
+  await combo("Display").selectOption("flex");
+  await select(image.id);
+  await expect(combo("Float")).toHaveCount(0);
+  await expect(combo("Clear")).toHaveCount(0);
+});
+
+test("a single Mobile margin reset preserves the other three sides and their sources", async ({ page }) => {
+  const { studio } = fixture([]);
+  const heading = createBlock("responsive-spacing", "heading");
+  heading.styles = { base: { margin: "-4px auto 8px 2dvw" }, mobile: { margin: "12px 6px 16px 8px" } };
+  studio.nodes[heading.id] = heading;
+  studio.rootIds = [heading.id];
+  await openEditor(page, [studio]);
+  const select = () => row(page, heading.id).locator("[data-layer-select]").click();
+  const panel = stylePanel(page);
+  const frame = preview(page, heading.id);
+  await select();
+  await expect(field(panel, "Margin right")).toHaveValue("auto");
+  await expect(field(panel, "Margin left")).toHaveValue("2");
+  await expect(panel.getByRole("combobox", { name: "Margin left unit", exact: true })).toHaveValue("dvw");
+  await button(page, "Mobile viewport").click();
+  await restoreStyle(panel, "Margin top").click();
+  await expect(frame).toHaveCSS("margin-top", "-4px");
+  await expect(frame).toHaveCSS("margin-right", "6px");
+  await expect(frame).toHaveCSS("margin-bottom", "16px");
+  await expect(frame).toHaveCSS("margin-left", "8px");
+  await expect(restoreStyle(panel, "Margin top")).toHaveCount(0);
+  await expect(restoreStyle(panel, "Margin right")).toBeVisible();
+  await button(page, "Undo").click();
+  await expect(frame).toHaveCSS("margin-top", "12px");
+  await button(page, "Redo").click();
+  await expect(frame).toHaveCSS("margin-top", "-4px");
+  await expect.poll(async () => (await stored(page)).document.pages[0].nodes[heading.id].styles).toEqual({
+    base: { margin: "-4px auto 8px 2dvw" },
+    mobile: { marginRight: "6px", marginBottom: "16px", marginLeft: "8px" },
+  });
+  await page.reload();
+  await select();
+  await button(page, "Mobile viewport").click();
+  await expect(frame).toHaveCSS("margin-top", "-4px");
+  await expect(frame).toHaveCSS("margin-bottom", "16px");
 });
 
 test("older standalone Card survives selection, scoped reset, duplication and reload", async ({ page }) => {

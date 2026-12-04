@@ -7,7 +7,7 @@ import { ChevronDown, Link2, Unlink2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { resolveStyleProperty, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
-import { combinedGap, gapAxis, layoutLonghands } from "@/lib/builder-layout";
+import { boxParts, boxShorthands, combinedGap, gapAxis, layoutLonghands } from "@/lib/builder-layout";
 import { canArrange, containerLayout, itemLayout } from "./layout-context";
 import { GridAreasField, gridAreaNames } from "./grid-areas-field";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
@@ -15,6 +15,7 @@ import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, Insp
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
 const units = ["px", "%", "rem", "em", "vw", "vh"];
 const lengthPattern = new RegExp(`^(-?(?:\\d+\\.?\\d*|\\.\\d+))(${units.join("|")})?$`, "i");
+const dimensionPattern = /^(-?(?:\d+\.?\d*|\.\d+))(%|px|r?em|r?ex|r?ch|r?cap|r?ic|r?lh|[sld]?v(?:w|h|i|b|min|max)|cq(?:w|h|i|b|min|max)|cm|mm|q|in|pt|pc)$/i;
 const sides = [
   { name: "Top", index: 0, position: "col-start-1 col-end-4 row-start-1 mx-auto w-full max-w-28" },
   { name: "Left", index: 3, position: "col-start-1 row-start-2" },
@@ -25,6 +26,7 @@ const sizingModes = [
   { value: "fit-content", label: "Fit content", hint: "Size the box around its content" },
   { value: "100%", label: "Fill available space", hint: "Match the available size in the parent" },
   { value: "fixed", label: "Fixed size", hint: "Set an amount and unit" },
+  { value: "auto", label: "Auto", hint: "Use the browser’s automatic size" },
 ] as const;
 const arrange = [
   { value: "row", label: "Row", hint: "Place children side by side" },
@@ -44,6 +46,7 @@ const distributions = [
   { value: "space-evenly", label: "Space evenly" },
 ] as const;
 const dimensions = [["minWidth", "Min width"], ["maxWidth", "Max width"], ["minHeight", "Min height"], ["maxHeight", "Max height"]] as const;
+const overflowOptions = ["visible", "hidden", "clip", "auto", "scroll"];
 
 type Arrangement = typeof arrange[number]["value"];
 type AlignmentProperty = "alignItems" | "justifyContent";
@@ -111,23 +114,28 @@ function CustomValue({ value }: { value: string | number }) {
 
 function length(value: unknown) {
   if (typeof value === "number" || value === "0") return { amount: String(value), unit: "px" };
-  const match = typeof value === "string" && value.match(lengthPattern);
+  const match = typeof value === "string" && value.match(dimensionPattern);
   return match && match[2] ? { amount: String(Number(match[1])), unit: match[2].toLowerCase() } : undefined;
 }
 
-function LengthField({ label, value, onChange, signed, stacked, placeholder = "Default" }: {
-  label: string; value: unknown; signed?: boolean; stacked?: boolean; placeholder?: string; onChange: (value: string) => void;
+function LengthField({ label, value, onChange, property, stacked }: {
+  label: string; value: string | number | undefined; property?: Property; stacked?: boolean; onChange: (value: string) => void;
 }) {
+  const id = useId();
   const parsed = length(value);
   const [preferredUnit, setUnit] = useState("px");
   const unit = parsed?.unit ?? preferredUnit;
+  const options = units.includes(unit) ? units : [...units, unit];
   return <div className={`grid min-w-0 gap-1 ${stacked ? "" : "grid-cols-[minmax(0,1fr)_3.25rem]"}`}>
-    <InspectorNumber label={label} signed={signed} value={parsed?.amount ?? ""} placeholder={placeholder}
-      onChange={(amount) => onChange(amount + unit)} />
+    {property ? <CssValueInput id={id} label={label} property={property} value={value} displayValue={parsed?.amount}
+      pixelUnits hint={property.startsWith("margin") ? "Enter a length, percentage, or auto." : "Enter a nonnegative length or percentage."}
+      normalize={(text) => /^-?(?:\d+\.?\d*|\.\d+)$/.test(text) ? Number(text) + unit : text} onChange={onChange} />
+      : <InspectorNumber label={label} value={parsed?.amount ?? ""} placeholder="Default"
+        onChange={(amount) => onChange(amount + unit)} />}
     <select aria-label={label + " unit"} className={selectClass} value={unit} onChange={(event) => {
       setUnit(event.target.value);
       if (parsed) onChange(parsed.amount + event.target.value);
-    }}>{units.map((item) => <option key={item}>{item}</option>)}</select>
+    }}>{options.map((item) => <option key={item}>{item}</option>)}</select>
   </div>;
 }
 
@@ -195,49 +203,45 @@ function SpacingDiagram({ outer }: { outer?: boolean }) {
   </span>;
 }
 
-function Spacing({ label, value, signed, onChange }: {
-  label: string; value: string | number | undefined; signed?: boolean; onChange: (value: string) => void;
+function Spacing({ property, style, onChange, sideField }: {
+  property: "margin" | "padding"; style: StyleValues; onChange: (styles: StyleValues) => void;
+  sideField: (property: Property, label: string, input: ReactNode) => ReactNode;
 }) {
-  const tokens = typeof value === "number" ? [value + "px"] : value?.trim().split(/\s+/);
-  const simple = tokens && tokens.length <= 4 && tokens.every((token) => length(token));
-  const [top, right = top, bottom = top, left = right] = simple ? tokens : [];
-  const values = [top, right, bottom, left];
+  const label = property === "padding" ? "Padding" : "Margin";
+  const value = style[property];
+  const parts = boxParts(property, value);
+  const keys = layoutLonghands[property];
+  const values = keys.map((key, index) => style[key] ?? parts?.[index]);
+  const top = values[0];
   const topLength = length(top);
-  const mixed = values.some((side) => {
+  const comparable = (side: string | number | undefined) => {
     const parsed = length(side);
-    return parsed?.amount !== topLength?.amount || parsed?.unit !== topLength?.unit;
-  });
+    return parsed ? parsed.amount + parsed.unit : side;
+  };
+  const mixed = values.some((side) => comparable(side) !== comparable(top));
   const [unlinked, setUnlinked] = useState(false);
-  const separate = unlinked || mixed;
-  const custom = value !== undefined && !simple;
+  const separate = unlinked || mixed || keys.some((key) => style[key] !== undefined);
   const linkHint = useId();
   return <div className="space-y-1.5 rounded-lg border border-zinc-200 p-2">
-    {custom && <CustomValue value={value} />}
-    {!custom && <>
-      {mixed && topLength && <p id={linkHint} className="text-[11px] text-zinc-600">
-        Linking applies the top value ({topLength.amount} {topLength.unit}) to all sides.
+    {mixed && <p id={linkHint} className="text-[11px] text-zinc-600">
+        Linking applies the top value ({topLength ? topLength.amount + " " + topLength.unit : top ?? "0 px"}) to all sides.
       </p>}
       <Button size="sm" variant="ghost" className="ml-auto flex h-6 gap-1 px-1 text-[11px]"
         aria-label={(separate ? "Link " : "Unlink ") + label.toLowerCase() + " sides"}
         aria-describedby={mixed ? linkHint : undefined}
         onClick={() => {
-          if (mixed && top !== undefined) onChange(top);
+          if (separate && (mixed || keys.some((key) => style[key] !== undefined))) onChange({ [property]: top ?? "0px" });
           setUnlinked(!separate);
         }}>{separate ? <Link2 aria-hidden="true" /> : <Unlink2 aria-hidden="true" />}{separate ? "Link sides" : "Unlink sides"}</Button>
-    </>}
-    {separate && !custom ? <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
-      <span className="col-start-2 row-start-2"><SpacingDiagram outer={signed} /></span>
+    {separate ? <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
+      <span className="col-start-2 row-start-2"><SpacingDiagram outer={property === "margin"} /></span>
       {sides.map(({ name, index, position }) => <div key={name} className={`min-w-0 ${position}`}>
-        <span className="text-[11px] text-zinc-600">{name}</span>
-        <LengthField label={label + " " + name.toLowerCase()} signed={signed} value={values[index]}
-          stacked={index === 1 || index === 3} onChange={(next) => {
-            setUnlinked(true);
-            onChange(values.map((old, i) => i === index ? next : old ?? "0px").join(" "));
-          }} />
+        {sideField(keys[index], label + " " + name.toLowerCase(), <LengthField label={label + " " + name.toLowerCase()} property={keys[index]} value={values[index]}
+          stacked={index === 1 || index === 3} onChange={(next) => onChange({ [keys[index]]: next })} />)}
       </div>)}
     </div> : <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-2">
-      <SpacingDiagram outer={signed} />
-      <LengthField label={label + " all sides"} signed={signed} value={top} placeholder={custom ? "Replace all" : "Default"} onChange={onChange} />
+      <SpacingDiagram outer={property === "margin"} />
+      <LengthField label={label + " all sides"} property={property} value={top ?? value} onChange={(next) => onChange({ [property]: next })} />
     </div>}
   </div>;
 }
@@ -249,9 +253,9 @@ function parentSupportsHeightFill(page: PageDocument, node: EditorNode, breakpoi
     const style = resolveStyles(parent, breakpoint, environments.get(parent.id));
     id = parent.parentId;
     if (style.display === "contents") continue;
-    const height = length(style.height);
-    if (!height || style.display === "inline") return false;
-    if (height.unit !== "%") return true;
+    const height = String(style.height ?? "");
+    if (!height || style.display === "inline" || /^(?:auto|.*content|stretch|fit-content\(|inherit|initial|unset|revert|var\()/i.test(height)) return false;
+    if (!height.includes("%")) return true;
   }
   return false;
 }
@@ -280,6 +284,11 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const parent = node.parentId ? page.nodes[node.parentId] : undefined;
   const parentStyle = parent && resolveStyles(parent, breakpoint, environments.get(parent.id));
   const item = itemLayout(style, parent && parentStyle && containerLayout(parent, parentStyle));
+  const box = display !== "none" && display !== "contents";
+  const sized = box && (display !== "inline" || item !== undefined);
+  const positioned = (style.position ?? "relative") !== "static";
+  const normalFlow = !item && style.position !== "absolute" && style.position !== "fixed";
+  const overflowDefault = ["card", "quote", "stat", "form", "navigation", "footer"].includes(node.type) ? "hidden" : "visible";
   const selfAlignments = ["auto", "start", "center", "end", "stretch"];
   const columnGap = style.columnGap ?? gapAxis(style.gap, "columnGap");
   const rowGap = style.rowGap ?? gapAxis(style.gap, "rowGap");
@@ -290,28 +299,31 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const count = columnCount(style.gridTemplateColumns);
   const columns = !style.gridTemplateColumns || style.gridTemplateColumns === "none" ? 1 : Math.min(Number(count) || 2, 3);
   const arrangement = grid ? "grid" : direction.startsWith("column") ? "column" : "row";
-  const field = (properties: Property[], label: string, body: ReactNode, fieldId?: string) =>
-    <InspectorField inline={!!fieldId} key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
+  const field = (properties: readonly Property[], label: string, body: ReactNode, fieldId?: string, stacked = false) =>
+    <InspectorField inline={!!fieldId && !stacked} key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
       properties={properties} onReset={() => onReset(properties)}>{body}</InspectorField>;
-  function raw(property: Property, label: string, hint: string, fallback?: string, common = false) {
+  function raw(property: Property, label: string, hint: string, fallback?: string, common = false, stacked = false, clearable = false) {
     const fieldId = id + property;
-    const unitless = ["zIndex", "order", "flexGrow", "flexShrink", "gridRow", "gridColumn"].includes(property);
-    const value = property === "gridRow" || property === "gridColumn"
+    const unitless = ["aspectRatio", "zIndex", "order", "flexGrow", "flexShrink", "gridRow", "gridColumn"].includes(property);
+    const isBoxSide = boxShorthands.some(shorthand => (layoutLonghands[shorthand] as readonly string[]).includes(property));
+    const value = isBoxSide || property === "gridRow" || property === "gridColumn"
       ? resolveStyleProperty(node, breakpoint, property, environments.get(node.id)).current.value
       : property === "gap" ? gap : style[property];
     const input = <CssValueInput id={fieldId} property={property} hint={hint} pixelUnits={!unitless}
-      normalize={property === "order" ? input => /^[+-]?\d+$/.test(input) ? input : undefined : undefined}
+      normalize={property === "order" ? input => /^[+-]?\d+$/.test(input) ? input : undefined
+        : property === "aspectRatio" ? input => /(?:^|[\s/])0+(?:\.0*)?(?=$|[\s/])/.test(input) ? undefined : input : undefined}
+      onClear={clearable ? () => onReset(property) : undefined}
       value={value ?? fallback} onChange={(value) => onChange({ [property]: value })} />;
     return common ? <div key={property} data-style-field={"Exact " + label.toLowerCase()} data-properties={property}><label className="text-[11px] text-zinc-600" htmlFor={fieldId}>{label}</label>{input}</div>
-      : field([property], label, input, fieldId);
+      : field([property], label, input, fieldId, stacked);
   }
-  function select(property: Property, label: string, fallback: string, options: string[], current = style[property]) {
+  function select(property: Property, label: string, fallback: string, options: string[], current = style[property], stacked = false) {
     const value = String(current ?? fallback);
     return field([property], label, <div className="relative"><select className={selectClass + " appearance-none pr-6"} id={id + property} value={value}
       onChange={(event) => onChange({ [property]: event.target.value })}>
       {!options.includes(value) && <option disabled>{value}</option>}
-      {options.map((option) => <option key={option}>{option}</option>)}
-    </select><ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-zinc-500" /></div>, id + property);
+      {options.map((option) => <option key={option} value={option}>{option[0].toUpperCase() + option.slice(1).replaceAll("-", " ")}</option>)}
+    </select><ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-zinc-500" /></div>, id + property, stacked);
   }
   function alignment(property: AlignmentProperty, horizontal: boolean) {
     const align = property === "alignItems";
@@ -332,9 +344,9 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
     const value = style[property];
     const supportsFill = property === "width" || parentSupportsHeightFill(page, node, breakpoint, environments);
     // Preview images are positioned inside their frame and have no intrinsic frame size.
-    const options = sizingModes.filter((item) => item.value === "fixed"
-      || (item.value === "100%" ? supportsFill : node.type !== "image"));
-    const mode = value === "100%" || value === "fit-content" ? value : length(value) ? "fixed" : undefined;
+    const options = sizingModes.filter((item) => item.value === "fixed" || item.value === "auto"
+      || (item.value === "100%" ? supportsFill : node.type !== "image" || !!node.content.imageUrl));
+    const mode = value === "100%" || value === "fit-content" ? value : length(value) ? "fixed" : value === undefined || value === "auto" ? "auto" : undefined;
     const active = options.some((option) => option.value === mode) ? mode : undefined;
     return field([property], label, <>
       <InspectorChoices label={label + " choices"} value={active} diagramColumns={3}
@@ -350,10 +362,15 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
     </>);
   }
   const setCount = (next: string) => onChange({ gridTemplateColumns: `repeat(${next}, minmax(0, 1fr))` });
-  const paddingField = field(["padding"], "Inner spacing (padding)", <>
-    <p className="text-xs wrap-anywhere text-zinc-600">Inside {layerName}</p>
-    <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />
-  </>);
+  function spacing(property: "margin" | "padding") {
+    const padding = property === "padding";
+    return field([property], padding ? "Inner spacing (padding)" : "Outer spacing (margin)", <>
+      {padding && <p className="text-xs wrap-anywhere text-zinc-600">Inside {layerName}</p>}
+      <Spacing property={property} style={style} onChange={onChange}
+        sideField={(key, label, input) => field([key], label, input)} />
+    </>);
+  }
+  const paired = "grid grid-cols-2 items-start gap-2";
   return <><StyleInspectorSection title="Layout & size" shortcut="Layout">
     {select("display", "Display", "block", ["block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "none"])}
     {arrangeable && field(["display", "flexDirection"], "Arrange children", <>
@@ -381,6 +398,7 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
         <GapField id={id + "gap-amount"} value={gap} onChange={(gap) => onChange({ gap })} />
       </div>, id + "gap-amount")}
+    {box && arrangeable && spacing("padding")}
     {item && <fieldset className="min-w-0 space-y-2 rounded-lg bg-zinc-50 p-2">
       <legend className="px-1 text-xs font-semibold">{item === "flex" ? "Flex item" : "Grid item"}</legend>
       {item === "flex" ? <>
@@ -398,7 +416,19 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
         {select("alignSelf", "Align self", "auto", selfAlignments)}
       </>}
     </fieldset>}
-    {visible && display !== "contents" && display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
+    {sized && <>
+      {size("width", "Width")}{size("height", "Height")}
+      <div className={paired}>
+        {dimensions.map(([key, label]) => raw(key, label, "Enter a size such as 320px or 50%. Clear to reset.", undefined, false, true, true))}
+        {raw("aspectRatio", "Aspect ratio", "Enter auto or a positive ratio such as 16 / 9.", "auto", false, true)}
+        {select("boxSizing", "Box sizing", "border-box", ["border-box", "content-box"], style.boxSizing, true)}
+      </div>
+      <div className={paired}>
+        {(["overflowX", "overflowY"] as const).map((key) =>
+          select(key, key === "overflowX" ? "Overflow X" : "Overflow Y", overflowDefault, overflowOptions,
+            resolveStyleProperty(node, breakpoint, key, environments.get(node.id)).current.value, true))}
+      </div>
+    </>}
     {visible && <AdvancedControls>
       {layout && <fieldset className="min-w-0 space-y-2 rounded-lg border border-zinc-200 p-2">
         <legend className="px-1 text-xs font-semibold">{flex ? "Flex layout" : "Grid layout"}</legend>
@@ -426,27 +456,37 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
         })}
         {raw("gap", "Gap", "Enter one or two spacing values such as 12px or 1rem 2rem.", "normal", true)}
       </fieldset>}
-      {visible && <>
-        {raw("width", "Width", "Enter a size such as 320px or 50%.", undefined, true)}
-        {raw("height", "Height", "Enter a size such as 320px or 50%.", undefined, true)}
-        {dimensions.map(([key, label]) => raw(key, label, "Enter a size such as 320px or 50%."))}
-        {select("overflow", "Overflow", "visible", ["visible", "hidden", "clip", "auto", "scroll"])}
+      {sized && <>
+        {raw("width", "Width", "Enter a length, percentage, expression, or intrinsic size such as min-content.", undefined, true)}
+        {raw("height", "Height", "Enter a length, percentage, expression, or intrinsic size such as max-content.", undefined, true)}
+        {select("overflow", "Overflow", overflowDefault, overflowOptions)}
       </>}
     </AdvancedControls>}
   </StyleInspectorSection>
-  {visible && display !== "contents" && <>
+  {box && <>
     <StyleInspectorSection title="Spacing" shortcut="Layout">
-      {paddingField}
-      {field(["margin"], "Outer spacing (margin)", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
+      {!arrangeable && spacing("padding")}
+      {spacing("margin")}
       <AdvancedControls>
         {raw("padding", "Padding", "Enter one to four nonnegative lengths.", undefined, true)}
         {raw("margin", "Margin", "Enter one to four lengths or auto.", undefined, true)}
       </AdvancedControls>
     </StyleInspectorSection>
     <StyleInspectorSection title="Position & stacking" shortcut="Layout">
-      {select("position", "Position", "relative", ["relative", "absolute"])}
-      {style.position !== "static" && raw("inset", "Inset", "Enter one to four offsets such as 8px or auto.", "auto")}
-      {raw("zIndex", "Z-index", "Enter a whole number or auto.", "auto")}
+      {select("position", "Position", "relative", ["static", "relative", "absolute", "fixed", "sticky"])}
+      {positioned && <>
+        <div className={paired}>
+          {layoutLonghands.inset.map(key => raw(key, key[0].toUpperCase() + key.slice(1), "Enter a signed length, percentage, or auto.", "auto", false, true))}
+        </div>
+        <AdvancedControls>{raw("inset", "Inset", "Enter one to four offsets such as 8px or auto.", "auto")}</AdvancedControls>
+      </>}
+      {(positioned || item) && raw("zIndex", "Z-index", "Enter a whole number or auto.", "auto")}
+      {select("isolation", "Isolation", "auto", ["auto", "isolate"])}
+      {normalFlow && <div className={paired}>
+        {select("float", "Float", "none", ["none", "left", "right", "inline-start", "inline-end"], style.float, true)}
+        {(display !== "inline" || style.float && style.float !== "none") &&
+          select("clear", "Clear", "none", ["none", "left", "right", "both", "inline-start", "inline-end"], style.clear, true)}
+      </div>}
     </StyleInspectorSection>
   </>}
   </>;

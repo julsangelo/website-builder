@@ -414,6 +414,7 @@ test("Spatial Layout fields resize containers, validate values, and apply positi
   await page.getByRole("combobox", { name: "Overflow", exact: true }).selectOption("hidden");
   await expect(section).toHaveCSS("overflow", "hidden");
   await page.getByRole("combobox", { name: "Position", exact: true }).selectOption("absolute");
+  await openAdvanced(page, "Position & stacking");
   await field("Inset").fill("70px auto auto 12px");
   await expect(section).toHaveCSS("position", "absolute");
   await expect(section).toHaveCSS("top", "70px");

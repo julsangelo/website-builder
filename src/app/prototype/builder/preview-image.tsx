@@ -27,7 +27,7 @@ function readImage(file: File) {
   });
 }
 
-export function PreviewImage({ content, objectFit, objectPosition, placeholderClassName, selected, onSelect, onCommit, standalone }: {
+export function PreviewImage({ content, objectFit, objectPosition, placeholderClassName, selected, onSelect, onCommit, standalone, intrinsicSize }: {
   content: NodeContent;
   objectFit: CSSProperties["objectFit"];
   objectPosition: CSSProperties["objectPosition"];
@@ -36,6 +36,7 @@ export function PreviewImage({ content, objectFit, objectPosition, placeholderCl
   onSelect: () => void;
   onCommit: (edit: ImageEdit) => void;
   standalone: boolean;
+  intrinsicSize: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -56,7 +57,7 @@ export function PreviewImage({ content, objectFit, objectPosition, placeholderCl
         {content.imageUrl ? (
           // User-supplied URLs and data URLs load directly in the browser.
           // eslint-disable-next-line @next/next/no-img-element
-          <img alt={content.alt ?? ""} className="absolute inset-0 block size-full" draggable={false} src={content.imageUrl} style={{ objectFit: objectFit ?? defaultImageFit, objectPosition }} />
+          <img alt={content.alt ?? ""} className={intrinsicSize ? "block max-w-full" : "absolute inset-0 block size-full"} draggable={false} src={content.imageUrl} style={{ objectFit: objectFit ?? defaultImageFit, objectPosition }} />
         ) : standalone && (
           <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_35%,rgba(255,255,255,.55),transparent_26%),radial-gradient(circle_at_25%_80%,rgba(36,46,39,.45),transparent_36%)]" />
         )}

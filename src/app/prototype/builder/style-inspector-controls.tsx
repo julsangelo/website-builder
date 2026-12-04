@@ -35,14 +35,17 @@ export function StyleInspectorSection({ title, shortcut, children }: { title: st
   );
 }
 
-export function CssValueInput({ id, property, value: resolved, hint, onChange, normalize, pixelUnits = false }: {
+export function CssValueInput({ id, label, property, value: resolved, displayValue, hint, onChange, onClear, normalize, pixelUnits = false }: {
   id: string;
+  label?: string;
   property: keyof StyleValues;
   value?: string | number;
+  displayValue?: string;
   hint: string;
   normalize?: (value: string) => string | undefined;
   pixelUnits?: boolean;
   onChange: (value: string) => void;
+  onClear?: () => void;
 }) {
   const value = typeof resolved === "number" && pixelUnits ? `${resolved}px` : String(resolved ?? "");
   const cssProperty = property.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
@@ -52,14 +55,22 @@ export function CssValueInput({ id, property, value: resolved, hint, onChange, n
   return (
     <div className="min-w-0">
       <Input
+        aria-label={label}
         aria-describedby={activeDraft?.invalid ? errorId : undefined}
         aria-invalid={activeDraft?.invalid || undefined}
         className="bg-zinc-50 text-xs md:text-xs"
         id={id}
-        onBlur={() => setDraft(null)}
+        onBlur={() => {
+          if (onClear && activeDraft?.text === "") onClear();
+          setDraft(null);
+        }}
         onChange={(event) => {
           const text = event.target.value;
           const input = text.trim();
+          if (!input && onClear) {
+            setDraft({ source: value, text: "", invalid: false });
+            return;
+          }
           const candidate = normalize ? normalize(input) : input;
           const valid = candidate !== undefined && !/[;{}\\]/.test(candidate) && CSS.supports(cssProperty, candidate);
           setDraft({ source: valid ? candidate : value, text, invalid: !valid });
@@ -71,7 +82,7 @@ export function CssValueInput({ id, property, value: resolved, hint, onChange, n
         }}
         placeholder="Default"
         spellCheck={false}
-        value={activeDraft?.text ?? value}
+        value={activeDraft?.text ?? displayValue ?? value}
       />
       {activeDraft?.invalid && (
         <p className="mt-1 text-xs text-destructive" id={errorId}>

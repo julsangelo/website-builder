@@ -73,6 +73,36 @@ test("gap and placement shorthands replace only the longhands in their editing s
   assert.deepEqual(restored.styles.base, desktop.pages[0].nodes[node.id].styles.base);
 });
 
+test("resetting a side of an older responsive shorthand restores only that side", () => {
+  const page = blankPage();
+  const node = createBlock("box", "box");
+  node.styles = {
+    base: { margin: "-4px auto 2dvw", paddingRight: "15px", overflow: "clip" },
+    mobile: { margin: "8px auto calc(2dvw + min(3px, 4px))", padding: "1rem", overflow: "hidden auto" },
+  };
+  page.rootIds = [node.id];
+  page.nodes[node.id] = node;
+  const target = { pageId: page.id, nodeId: node.id, breakpoint: "mobile" } as const;
+  const original = documentWith(page);
+  assert.deepEqual(resolveStyleProperty(node, "mobile", "marginTop"), {
+    current: { source: "mobile", value: "8px" },
+    resetTo: { source: "base", value: "-4px" },
+  });
+  const reset = applyDocumentOperation(original, {
+    ...target, type: "node.resetStyle", property: ["marginTop", "paddingRight", "overflowX"],
+  });
+  const restored = reset.pages[0].nodes[node.id];
+  assert.deepEqual(restored.styles.mobile, {
+    marginRight: "auto", marginBottom: "calc(2dvw + min(3px, 4px))", marginLeft: "auto",
+    paddingTop: "1rem", paddingBottom: "1rem", paddingLeft: "1rem", overflowY: "auto",
+  });
+  assert.equal(resolveStyleProperty(restored, "mobile", "paddingRight").current.value, "15px");
+  assert.equal(resolveStyleProperty(restored, "mobile", "overflowX").current.value, "clip");
+  const linked = applyDocumentOperation(reset, { ...target, type: "node.updateStyle", styles: { margin: "auto" } });
+  assert.equal(linked.pages[0].nodes[node.id].styles.mobile?.marginLeft, undefined);
+  assert.deepEqual(restored.styles.base, node.styles.base);
+});
+
 test("Hero and Content + media insert ordered, addressable subtrees atomically", () => {
   for (const [id, copyLabels] of [
     ["hero", ["Eyebrow", "Heading", "Description", "CTA button"]],

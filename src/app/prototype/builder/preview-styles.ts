@@ -1,5 +1,5 @@
 import type { EditorNode, StyleValues } from "@/lib/builder-document";
-import { combinedGap, gridLines, layoutLonghands } from "@/lib/builder-layout";
+import { boxParts, boxShorthands, combinedGap, gridLines, layoutLonghands } from "@/lib/builder-layout";
 import { itemLayout, type containerLayout } from "./layout-context";
 import { normalizeBackgroundImage } from "./appearance-inspector";
 import { ownsText } from "./typography-inspector";
@@ -22,6 +22,14 @@ const innerSurfaceTypes = new Set(["card", "quote", "stat", "form", "navigation"
 // also the direct layout item, so its children continue to participate in flow.
 export function previewStyles(node: EditorNode, resolved: StyleValues, parentLayout?: ReturnType<typeof containerLayout>) {
   const { objectFit, objectPosition, ...declarations } = resolved;
+  for (const shorthand of boxShorthands) {
+    const values = boxParts(shorthand, resolved[shorthand]);
+    if (!values) continue;
+    delete declarations[shorthand];
+    layoutLonghands[shorthand].forEach((key, index) => {
+      Object.assign(declarations, { [key]: resolved[key] ?? values[index] });
+    });
+  }
   const layout = itemLayout(resolved, parentLayout);
   if (layout !== "flex") {
     delete declarations.flex;

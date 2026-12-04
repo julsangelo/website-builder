@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { clearLayoutLonghands, gapAxis, gridLines } from "./builder-layout.ts";
+import { boxParts, boxShorthands, clearLayoutLonghands, gapAxis, gridLines, layoutLonghands } from "./builder-layout.ts";
 import type { Breakpoint, EditorNode } from "./builder-document.ts";
 
 export type StyleValues = CSSProperties & Partial<Record<`--${string}`, string | number>>;
@@ -138,6 +138,17 @@ export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, p
   let fallback = current;
   let local = false;
   for (const layer of styleLayers(node, breakpoint, env)) {
+    const boxShorthand = boxShorthands.find(shorthand => (layoutLonghands[shorthand] as readonly string[]).includes(property));
+    if (boxShorthand) {
+      const index = (layoutLonghands[boxShorthand] as readonly string[]).indexOf(property);
+      const value = layer.styles[property] ?? boxParts(boxShorthand, layer.styles[boxShorthand])?.[index];
+      if (value !== undefined || layer.styles[boxShorthand] !== undefined) {
+        current = { source: layer.source, ...(layer.when && { when: layer.when }), value };
+        if (value !== undefined && layer.source === breakpoint && conditionsKey(layer.when) === conditionsKey(editing)) local = true;
+        else fallback = current;
+      }
+      continue;
+    }
     let shorthandValue;
     if ((property === "rowGap" || property === "columnGap") && layer.styles.gap !== undefined) {
       shorthandValue = gapAxis(layer.styles.gap, property);

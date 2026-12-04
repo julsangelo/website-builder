@@ -3,10 +3,56 @@ import type { StyleDeclarations, StyleValues } from "./builder-styles.ts";
 // A later shorthand replaces earlier longhands at the same scope and across breakpoints.
 export const layoutLonghands = {
   gap: ["rowGap", "columnGap"],
+  margin: ["marginTop", "marginRight", "marginBottom", "marginLeft"],
+  padding: ["paddingTop", "paddingRight", "paddingBottom", "paddingLeft"],
+  inset: ["top", "right", "bottom", "left"],
+  overflow: ["overflowX", "overflowY"],
   gridArea: ["gridRow", "gridColumn", "gridRowStart", "gridRowEnd", "gridColumnStart", "gridColumnEnd"],
   gridRow: ["gridRowStart", "gridRowEnd"],
   gridColumn: ["gridColumnStart", "gridColumnEnd"],
 } as const;
+
+export const boxShorthands = ["margin", "padding", "inset", "overflow"] as const;
+
+export function boxParts(property: typeof boxShorthands[number], value: StyleValues[typeof property]) {
+  if (typeof value === "number") return layoutLonghands[property].map(() => value);
+  if (!value?.trim()) return;
+  // Spaces inside functions (including var() fallbacks) belong to the same value.
+  const tokens: string[] = [];
+  const input = value.trim();
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < input.length; index++) {
+    const character = input[index];
+    if (character === "(") depth++;
+    if (character === ")") depth--;
+    if (!depth && /\s/.test(character)) {
+      if (start < index) tokens.push(input.slice(start, index));
+      start = index + 1;
+    }
+  }
+  tokens.push(input.slice(start));
+  if (tokens.length > layoutLonghands[property].length) return;
+  const [top, right = top, bottom = top, left = right] = tokens;
+  if (tokens.length === 1 && /^(?:var|env)\(/i.test(top)) return;
+  return property === "overflow" ? [top, right] : [top, right, bottom, left];
+}
+
+export function resetBoxSides(styles: StyleDeclarations, properties: readonly (keyof StyleValues)[]) {
+  let changed = false;
+  for (const shorthand of boxShorthands) {
+    const keys = layoutLonghands[shorthand];
+    if (properties.includes(shorthand) || !keys.some(key => properties.includes(key))) continue;
+    const values = boxParts(shorthand, styles[shorthand]);
+    if (!values) continue;
+    keys.forEach((key, index) => {
+      if (styles[key] === undefined && !properties.includes(key)) Object.assign(styles, { [key]: values[index] });
+    });
+    delete styles[shorthand];
+    changed = true;
+  }
+  return changed;
+}
 
 export function clearLayoutLonghands(styles: StyleDeclarations, updates: StyleDeclarations) {
   for (const [property, longhands] of Object.entries(layoutLonghands)) {

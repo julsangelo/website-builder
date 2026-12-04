@@ -1,4 +1,4 @@
-import { clearLayoutLonghands } from "./builder-layout.ts";
+import { clearLayoutLonghands, resetBoxSides } from "./builder-layout.ts";
 import {
   conditionsKey, validConditions, validKeyframes, validOrderedValue,
   type KeyframeDefinition, type RuleConditions, type StyleDeclarations, type StyleRule,
@@ -304,7 +304,8 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
       const next = { ...current };
       if (operation.type === "node.resetStyle") {
         const properties = typeof operation.property === "string" ? [operation.property] : operation.property;
-        if (!properties.some((key) => Object.hasOwn(current, key))) return document;
+        const split = resetBoxSides(next, properties);
+        if (!split && !properties.some((key) => Object.hasOwn(current, key))) return document;
         for (const key of properties) delete next[key];
       } else {
         clearLayoutLonghands(next, operation.styles);

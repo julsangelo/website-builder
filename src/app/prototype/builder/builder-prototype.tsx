@@ -1488,7 +1488,13 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
   }
   if (node.type === "image") {
     const standalone = !["hero-image", "content-media-media", "preset-image"].includes(appearance);
-    const dimensions = appearance === "preset-image" ? "min-h-40 rounded-lg" : standalone ? "h-64 rounded-xl" : "min-h-80";
+    const intrinsicSize = !!content.imageUrl && [style.width, style.height].some(value => /^(?:fit|min|max)-content/.test(String(value)));
+    const useFallbackSize = !intrinsicSize && (style.aspectRatio === undefined || style.aspectRatio === "auto");
+    const standaloneHeight = style.height === undefined ? "h-64" : style.height === "auto" ? "min-h-64" : "";
+    const dimensions = [
+      appearance === "preset-image" ? "rounded-lg" : standalone ? "rounded-xl" : "",
+      useFallbackSize ? appearance === "preset-image" ? "min-h-40" : standalone ? standaloneHeight : "min-h-80" : "",
+    ].join(" ");
     const gradient = {
       "hero-image": "bg-linear-to-br from-[#8f765d] via-[#c7b08d] to-[#e6d9c5]",
       "content-media-media": "bg-linear-to-bl from-[#d7c7af] via-[#887764] to-[#3f433d]",
@@ -1505,6 +1511,7 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
         onSelect={() => actions.choose(node)}
         selected={actions.selectedNode?.id === node.id}
         standalone={standalone && usePlaceholder}
+        intrinsicSize={intrinsicSize}
       />
     ));
   }
@@ -1603,7 +1610,7 @@ function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: Edi
 
   return (
     <article data-style-preview
-      className={"relative min-h-[640px] overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-[0_12px_30px_rgba(24,24,27,0.08)] transition-[width] ease-out motion-reduce:transition-none " + (isResizing ? "duration-0" : "duration-300")}
+      className={"relative min-h-[640px] overflow-clip rounded-xl border border-zinc-200 bg-white shadow-[0_12px_30px_rgba(24,24,27,0.08)] transition-[width] ease-out motion-reduce:transition-none " + (isResizing ? "duration-0" : "duration-300")}
       ref={artboardRef}
       style={{ minHeight: defaultCanvasHeight, width: viewport.width }}
     >
@@ -1617,7 +1624,7 @@ function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: Edi
         )}
       </header>
       <section
-        className={"relative bg-white text-center " + (hasVisibleContent ? "" : "grid place-items-center")}
+        className={"relative bg-white text-center [contain:layout] " + (hasVisibleContent ? "" : "grid place-items-center")}
         style={{ minHeight: defaultCanvasHeight - browserHeaderHeight - 2 }}
         {...handlers}
       >
