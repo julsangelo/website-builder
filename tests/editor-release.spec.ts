@@ -146,18 +146,19 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     await expect(preview(page, first.id)).toHaveAttribute("aria-pressed", "true");
     await selectLayer(card.id, "Walkthrough card");
     await openInspector();
-    await expect(nameLine("Walkthrough card")).toHaveText("Walkthrough card · Desktop");
-    const layout = button(panel, "Layout");
-    const appearance = button(panel, "Appearance");
-    const appearanceTop = (await appearance.boundingBox())!.y;
+    await expect(nameLine("Walkthrough card")).toHaveText("Walkthrough card");
+    await expect(panel.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
+    const layout = button(panel, "Layout & size");
+    const spacing = button(panel, "Spacing");
+    const spacingTop = (await spacing.boundingBox())!.y;
     await layout.press("Enter");
     await expect(layout).toHaveAttribute("aria-expanded", "false");
     await expect(layout).toBeFocused();
     await expect(layout).toHaveCSS("outline-width", "2px");
-    expect((await appearance.boundingBox())!.y).toBeLessThan(appearanceTop);
+    expect((await spacing.boundingBox())!.y).toBeLessThan(spacingTop);
     await page.keyboard.press("Tab");
-    await expect(appearance).toBeFocused();
-    await expect(appearance).toBeInViewport();
+    await expect(spacing).toBeFocused();
+    await expect(spacing).toBeInViewport();
     await layout.press("Enter");
     const arrangement = panel.getByRole("group", { name: "Arrangement", exact: true });
     await expect(button(arrangement, "Column")).toHaveAttribute("aria-pressed", "true");
@@ -176,7 +177,8 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     await gap.pressSequentially("16px");
     await gap.press("Tab");
     const padding = field(page, "Padding all sides");
-    if (compact) await padding.scrollIntoViewIfNeeded();
+    await button(panel, "Spacing").focus();
+    await padding.scrollIntoViewIfNeeded();
     await expect(padding).toBeInViewport();
     await padding.fill("24");
     await padding.press("Enter");
@@ -195,7 +197,8 @@ for (const inspector of ["default", "minimum", "compact"] as const) {
     await preview(page, heading.id).getByText("Nested heading", { exact: true }).click();
     expect((await styles())[heading.id]).toEqual(original[heading.id]);
     await openInspector();
-    await expect(nameLine(headingName)).toHaveText(headingName + " · Mobile");
+    await expect(nameLine(headingName)).toHaveText(headingName);
+    await expect(panel.getByRole("group", { name: "Style scope" })).toContainText("Mobile");
     const size = panel.getByRole("group", { name: "Size", exact: true });
     const amount = size.getByRole("textbox", { name: "Size", exact: true });
     const mobileReset = restoreStyle(panel, "Size");
@@ -275,9 +278,7 @@ for (const width of [297, 240]) {
     await button(row(page, card.id), "Card").press("Enter");
     await expect(padding.getByText("Inside Card", { exact: true })).toBeVisible();
     const gap = panel.getByRole("group", { name: "Gap", exact: true });
-    await expect(gap.locator("xpath=following-sibling::*[1]")).toHaveAttribute("aria-label", "Inner spacing (padding)");
-    await expect(padding.locator("xpath=following-sibling::*[1]")).toHaveAttribute("aria-label", "Width");
-    await expect(padding.locator("xpath=following-sibling::*[2]")).toHaveAttribute("aria-label", "Height");
+    await expect(padding.locator("xpath=ancestor::section[1]")).toHaveAttribute("data-style-section", "Spacing");
     await expect(gap.locator("[data-gap-diagram]")).toBeVisible();
     const gapAmount = field(gap, "Gap amount");
     await gapAmount.press("ControlOrMeta+A");
@@ -285,6 +286,8 @@ for (const width of [297, 240]) {
     await expect(cardFrame).toHaveCSS("column-gap", "16px");
     await gapAmount.press("Tab");
     await expect(gap.getByRole("combobox", { name: "Gap amount unit" })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await button(panel, "Spacing").focus();
     await page.keyboard.press("Tab");
     await expect(restoreStyle(panel, "Inner spacing (padding)")).toBeFocused();
     await page.keyboard.press("Tab");
@@ -416,7 +419,7 @@ for (const width of [297, 240]) {
     const style = stylePanel(page);
     const previewHeading = preview(page, heading.id);
     await previewHeading.press("Enter");
-    const activeDevice = (name: string) => style.getByText(`· ${name}`, { exact: true });
+    const activeDevice = (name: string) => style.getByRole("group", { name: "Style scope" }).getByText(name, { exact: true });
     const tooltip = (name: string) => page.getByRole("tooltip", { name, exact: true });
     const desktop = button(page, "Desktop viewport");
     const mobile = button(page, "Mobile viewport");
@@ -711,13 +714,13 @@ for (const viewport of viewports) {
       await expect(preview(page, description.id)).toBeVisible();
 
       await button(row(page, eyebrow.id), "Eyebrow").click();
-      await expect(button(stylePanel(page), "Text")).toBeVisible();
-      await expect(button(page, "Layout")).toHaveCount(0);
-      await expect(button(page, "Appearance")).toHaveCount(0);
-      await button(row(page, "content-media-0"), "Content + media").click();
-      await expect(button(page, "Layout")).toBeVisible();
+      await expect(button(stylePanel(page), "Typography")).toBeVisible();
+      await expect(button(page, "Layout & size")).toBeVisible();
       await expect(button(page, "Appearance")).toBeVisible();
-      await expect(button(stylePanel(page), "Text")).toHaveCount(0);
+      await button(row(page, "content-media-0"), "Content + media").click();
+      await expect(button(page, "Layout & size")).toBeVisible();
+      await expect(button(page, "Appearance")).toBeVisible();
+      await expect(button(stylePanel(page), "Typography")).toHaveCount(0);
     });
   });
 }
@@ -732,10 +735,10 @@ test("tablet Grid tracks and gap reflow real children, inherit, reset, and persi
   const secondImage = preview(page, grid.childIds[1]);
   const columns = field(page, "Grid columns");
   const gap = field(page, "Gap");
-  await openAdvanced(page, "Layout");
+  await openAdvanced(page, "Layout & size");
   const base = await columns.inputValue();
   await button(page, "Tablet viewport").click();
-  await openAdvanced(page, "Layout");
+  await openAdvanced(page, "Layout & size");
   await columns.fill("minmax(0, 1fr)");
   await expect.poll(async () => (await secondImage.boundingBox())!.y - (await first.boundingBox())!.y).toBeGreaterThan(0);
   await columns.fill("minmax(0, 1fr) minmax(0, 1fr)");
@@ -743,17 +746,17 @@ test("tablet Grid tracks and gap reflow real children, inherit, reset, and persi
   await expect(frame).toHaveCSS("gap", "24px");
   await expect.poll(async () => (await secondImage.boundingBox())!.y - (await first.boundingBox())!.y).toBe(0);
   await button(page, "Mobile viewport").click();
-  await openAdvanced(page, "Layout");
+  await openAdvanced(page, "Layout & size");
   await expect(gap).toHaveValue("24px");
   await button(page, "Desktop viewport").click();
-  await openAdvanced(page, "Layout");
+  await openAdvanced(page, "Layout & size");
   await expect(columns).toHaveValue(base);
   await expect(frame).toHaveCSS("gap", "16px");
   await stored(page);
   await page.reload();
   await button(row(page, grid.id), "Image grid").click();
   await button(page, "Tablet viewport").click();
-  await openAdvanced(page, "Layout");
+  await openAdvanced(page, "Layout & size");
   await expect(gap).toHaveValue("24px");
   await restoreStyle(page, "Gap").click();
   await expect(frame).toHaveCSS("gap", "16px");
@@ -845,7 +848,7 @@ for (const device of [{ name: "Tablet", width: 820, height: 1024 }, { name: "Mob
       const inspectorTrigger = button(page, "Open Inspector");
       await inspectorTrigger.tap();
       const inspector = page.getByRole("dialog", { name: "Inspector" });
-      await expect(button(inspector, "Layout")).toBeVisible();
+      await expect(button(inspector, "Layout & size")).toBeVisible();
       await expect(button(inspector, "Appearance")).toBeVisible();
       await expect(inspector.getByRole("tab", { name: "Settings" })).toBeDisabled();
       await field(page, "Gap amount").fill("24px");
@@ -1151,19 +1154,20 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(empty).toBeVisible();
   await preview(page, heading.id).press("Enter");
   await expect(preview(page, heading.id)).toHaveAttribute("aria-pressed", "true");
-  await expect(context).toHaveText(name + " · Desktop");
-  await expect(headings).toHaveText(["Text", "Layout"]);
+  await expect(context).toHaveText(name);
+  await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
+  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Borders", "Appearance", "Effects"]);
 
   const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
   await handle.press("End");
   await expect.poll(async () => Math.round((await style.boundingBox())!.width)).toBe(240);
   await expect(viewport).toHaveCount(1);
   expect(await layerName.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
-  await expect(style.getByText("· Desktop", { exact: true })).toBeInViewport();
+  await expect(style.getByRole("group", { name: "Style scope" }).getByText("Desktop", { exact: true })).toBeInViewport();
   expect(await viewport.evaluate((el) => el.scrollWidth)).toBe(await viewport.evaluate((el) => el.clientWidth));
 
-  const text = button(style, "Text");
-  const layout = button(style, "Layout");
+  const text = button(style, "Typography");
+  const layout = button(style, "Layout & size");
   await viewport.evaluate((el) => { el.scrollTop = 100; });
   const viewportTop = (await viewport.boundingBox())!.y;
   expect(Math.abs((await text.boundingBox())!.y - viewportTop)).toBeLessThan(2);
@@ -1180,9 +1184,11 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(layout).toHaveCSS("outline-width", "2px");
 
   await button(page, "Tablet viewport").click();
-  await expect(context).toHaveText(name + " · Tablet");
+  await expect(context).toHaveText(name);
+  await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Tablet");
   await button(page, "Mobile viewport").click();
-  await expect(context).toHaveText(name + " · Mobile");
+  await expect(context).toHaveText(name);
+  await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Mobile");
   const ancestorNotice = style.getByText("Hidden on the canvas because an ancestor layer is hidden.");
   await expect(ancestorNotice).toBeVisible();
   await button(page, "Desktop viewport").click();
@@ -1192,7 +1198,8 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(style.getByText("This layer is hidden on the canvas.")).toBeVisible();
   await button(row(page, heading.id), name).press("Space");
   await expect(button(row(page, heading.id), name)).toHaveAttribute("aria-current", "true");
-  await expect(context).toHaveText(name + " · Desktop");
+  await expect(context).toHaveText(name);
+  await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
   await expect(ancestorNotice).toBeVisible();
   await expect(preview(page, heading.id)).toHaveCount(0);
 
@@ -1200,11 +1207,94 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await preview(page, image.id).press("Enter");
   await expect(headings.first()).toHaveText("Framing");
   await button(row(page, studio.rootIds[0]), "Hero").click();
-  await expect(headings.first()).toHaveText("Layout");
+  await expect(headings.first()).toHaveText("Layout & size");
   await button(page, "About").click();
   await expect(empty).toBeVisible();
   await expect(headings).toHaveCount(0);
 });
+
+for (const compact of [false, true]) {
+  test(`contextual Style navigation at ${compact ? "compact" : "240px"} width`, async ({ page }) => {
+    if (compact) await page.setViewportSize({ width: 320, height: 700 });
+    const { studio } = fixture(["hero"]);
+    const nodes = Object.values(studio.nodes);
+    const heading = nodes.find(node => node.type === "heading")!;
+    const image = nodes.find(node => node.type === "image")!;
+    const name = "A long heading inside the Hero preset for keyboard navigation";
+    heading.metadata = { ...heading.metadata, label: name };
+    await openEditor(page, [studio]);
+    if (!compact) await resizeInspector(page, 240);
+    const panel = stylePanel(page);
+    const search = panel.getByRole("searchbox", { name: "Search styles" });
+    const scroll = panel.locator('[data-slot="scroll-area-viewport"]');
+    const results = panel.getByRole("region", { name: "Style search results" });
+    const dialog = page.getByRole("dialog", { name: "Inspector" });
+    const open = async () => { if (compact) await button(page, "Open Inspector").press("Enter"); };
+    const close = async () => { if (compact) await button(dialog, "Close").press("Enter"); };
+    const noOverflow = async () => {
+      await expect(scroll).toHaveCount(1);
+      for (const area of [panel, scroll]) {
+        expect(await area.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      }
+    };
+    await open();
+    await expect(panel.getByText(/Select an element/)).toBeVisible();
+    await expect(search).toHaveCount(0);
+    await close();
+    await preview(page, heading.id).press("Enter");
+    await open();
+    await panel.press("Tab");
+    await expect(panel.getByText(name, { exact: true })).toBeFocused();
+    await expect(page.getByRole("tooltip", { name, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await button(panel, "Typography").press("Enter");
+    await search.fill("tracking");
+    await search.press("ArrowDown");
+    const match = results.getByRole("button", { name: /Letter spacing/ });
+    await expect(match).toBeFocused();
+    await expect(match).not.toHaveCSS("box-shadow", "none");
+    await noOverflow();
+    await match.press("Enter");
+    const tracking = field(panel, "Letter spacing");
+    await expect(tracking).toBeFocused();
+    await expect(tracking).toBeInViewport({ ratio: 1 });
+    await expect(button(panel, "Typography")).toHaveAttribute("aria-expanded", "true");
+    await tracking.fill("2px");
+    await tracking.press("Enter");
+    await expect(preview(page, heading.id).locator("h1")).toHaveCSS("letter-spacing", "2px");
+    await button(panel, "Jump to Paint").press("Enter");
+    await expect(button(panel, "Fills")).toBeFocused();
+    await button(page, "More properties").press("Enter");
+    await page.getByRole("menuitem", { name: "Position & stacking" }).press("Enter");
+    await expect(button(panel, "Position & stacking")).toBeFocused();
+    await search.fill("custom weight");
+    await search.press("Enter");
+    await expect(field(panel, "Custom weight")).toBeFocused();
+    await expect(field(panel, "Custom weight")).toBeInViewport({ ratio: 1 });
+    await search.fill("tracking");
+    await close();
+    if (compact) await button(page, "Open Layers").press("Enter");
+    await row(page, image.id).locator("[data-layer-select]").press("Enter");
+    if (compact) await button(page.getByRole("dialog", { name: "Layers" }), "Close").press("Enter");
+    await open();
+    await expect(search).toHaveValue("tracking");
+    await expect(results.getByText("No matching styles.")).toBeVisible();
+    await expect(match).toHaveCount(0);
+    await expect(button(panel, "Jump to Type")).toHaveCount(0);
+    await expect(button(panel, "Jump to Motion")).toHaveCount(0);
+    await search.press("Escape");
+    await expect(panel.getByRole("heading").first()).toHaveText("Framing");
+    await expect(button(panel, "Jump to Paint")).toBeVisible();
+    await noOverflow();
+    await close();
+    await button(page, "Undo").press("Enter");
+    await expect(preview(page, heading.id).locator("h1")).not.toHaveCSS("letter-spacing", "2px");
+    await button(page, "Redo").press("Enter");
+    await expect(savedStatus(page)).toBeVisible();
+    await page.reload();
+    await expect(preview(page, heading.id).locator("h1")).toHaveCSS("letter-spacing", "2px");
+  });
+}
 
 test("compound arrangement reports each responsive source and clears only the active properties", async ({ page }) => {
   const { studio } = fixture([]);
@@ -1269,7 +1359,7 @@ test("keyboard arrangement and alignment diagrams match the two-button preview a
   const divider = panel.locator('xpath=preceding-sibling::*[@role="separator"][1]');
   for (let step = 0; step < 5; step++) await divider.press("ArrowRight");
   await expect.poll(() => panel.evaluate((element) => element.clientWidth)).toBe(240);
-  const viewport = panel.locator('[data-slot="scroll-area-viewport"]').filter({ has: button(page, "Layout") });
+  const viewport = panel.locator('[data-slot="scroll-area-viewport"]').filter({ has: button(page, "Layout & size") });
   await expect.poll(() => viewport.evaluate((element) => element.scrollWidth - element.clientWidth)).toBe(0);
 
   const arrangement = panel.getByRole("group", { name: "Arrangement", exact: true });
@@ -1361,8 +1451,8 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   await openEditor(page, [studio]);
   await button(row(page, root.id), "Hero").click();
   const frame = preview(page, root.id);
-  const panel = button(page, "Layout").locator("xpath=ancestor::aside[1]");
-  const layout = button(page, "Layout").locator("xpath=ancestor::section[1]");
+  const panel = button(page, "Layout & size").locator("xpath=ancestor::aside[1]");
+  const layout = button(page, "Layout & size").locator("xpath=ancestor::section[1]");
   const advanced = layout.locator("details");
   const choice = (group: string, name: string) => button(layout.getByRole("group", { name: group, exact: true }), name);
   const css = (name: string) => advanced.getByRole("textbox", { name, exact: true });
@@ -1386,7 +1476,7 @@ test("common Layout controls preserve custom values, group edits for undo, and f
   }
   const layoutViewport = layout.locator('xpath=ancestor::div[@data-slot="scroll-area-viewport"]');
   await layoutViewport.evaluate((element) => { element.scrollTop = 120; });
-  const heading = button(layout, "Layout");
+  const heading = button(layout, "Layout & size");
   expect(Math.abs((await heading.boundingBox())!.y - (await layoutViewport.boundingBox())!.y)).toBeLessThan(2);
   await advanced.locator("summary").click();
   await button(page, "Tablet viewport").click();
@@ -1458,13 +1548,13 @@ test("sizes a button inside a card and preserves spacing through undo and reload
 
   const cardFrame = preview(page, card.id);
   const childFrame = preview(page, child.id);
-  const layout = stylePanel(page).getByRole("button", { name: "Layout", exact: true }).locator("xpath=ancestor::section[1]");
+  const layout = stylePanel(page).getByRole("button", { name: "Layout & size", exact: true }).locator("xpath=ancestor::section[1]");
   const choice = (axis: string, name: string) => button(layout.getByRole("group", { name: axis + " choices", exact: true }), name);
   const selectCard = () => button(row(page, card.id), "Sizing card").click();
   const selectChild = () => childFrame.press("Enter");
 
   await selectCard();
-  await expect(layout.getByRole("group", { name: "Inner spacing (padding)", exact: true })).toBeVisible();
+  await expect(stylePanel(page).getByRole("group", { name: "Inner spacing (padding)", exact: true })).toBeVisible();
   await field(page, "Padding all sides").fill("16");
   await expect(cardFrame).toHaveCSS("padding", "16px");
 
@@ -1495,7 +1585,7 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await expect(fixed).toHaveAttribute("aria-pressed", "true");
 
   await selectCard();
-  await button(layout, "Unlink padding sides").click();
+  await button(stylePanel(page), "Unlink padding sides").click();
   await field(page, "Padding bottom").fill("24");
   const expectPadding = async (bottom: string) => {
     for (const side of ["top", "right", "bottom", "left"]) {
@@ -1505,9 +1595,9 @@ test("sizes a button inside a card and preserves spacing through undo and reload
     }
   };
   await expectPadding("24");
-  const link = button(layout, "Link padding sides");
+  const link = button(stylePanel(page), "Link padding sides");
   const hint = "Linking applies the top value (16 px) to all sides.";
-  await expect(layout.getByText(hint, { exact: true })).toBeVisible();
+  await expect(stylePanel(page).getByText(hint, { exact: true })).toBeVisible();
   await expect(link).toHaveAccessibleDescription(hint);
   await link.press("Enter");
   await expect(field(page, "Padding all sides")).toHaveValue("16");
@@ -1527,7 +1617,7 @@ test("sizes a button inside a card and preserves spacing through undo and reload
   await advancedWidth.fill(customWidth);
   await expect(childFrame).toHaveCSS("width", "406px");
   await expect(layout.getByText("Custom · " + customWidth, { exact: true })).toBeVisible();
-  await expect(layout.getByRole("group", { name: "Outer spacing (margin)", exact: true })).toBeVisible();
+  await expect(stylePanel(page).getByRole("group", { name: "Outer spacing (margin)", exact: true })).toBeVisible();
   await field(page, "Margin all sides").fill("-8");
   await expect(childFrame).toHaveCSS("margin", "-8px");
   expect((await stored(page)).document.pages[0].nodes[child.id].styles.base).toMatchObject({ width: customWidth, margin: "-8px" });

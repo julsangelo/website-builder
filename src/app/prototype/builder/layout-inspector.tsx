@@ -288,7 +288,7 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
     const fieldId = id + property;
     const input = <CssValueInput id={fieldId} property={property} hint={hint} pixelUnits={property !== "zIndex"}
       value={style[property] ?? fallback} onChange={(value) => onChange({ [property]: value })} />;
-    return common ? <div key={property}><label className="text-[11px] text-zinc-600" htmlFor={fieldId}>{label}</label>{input}</div>
+    return common ? <div key={property} data-style-field={"Exact " + label.toLowerCase()} data-properties={property}><label className="text-[11px] text-zinc-600" htmlFor={fieldId}>{label}</label>{input}</div>
       : field([property], label, input, fieldId);
   }
   function select(property: Property, label: string, fallback: string, options: string[]) {
@@ -340,7 +340,8 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
     <p className="text-xs wrap-anywhere text-zinc-600">Inside {layerName}</p>
     <Spacing label="Padding" value={style.padding} onChange={(padding) => onChange({ padding })} />
   </>);
-  return <StyleInspectorSection title="Layout">
+  return <><StyleInspectorSection title="Layout & size" shortcut="Layout">
+    {select("display", "Display", "block", ["block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid", "none"])}
     {arrangeable && field(["display", "flexDirection"], "Arrange children", <>
       <InspectorChoices label="Arrangement" diagramColumns={4} value={mode} onChange={(next) =>
         onChange(next === "row" || next === "column" ? { display: "flex", flexDirection: next } : { display: next })}
@@ -366,14 +367,8 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
         <GapField id={id + "gap-amount"} value={gap.value} onChange={(gap) => onChange({ gap })} />
       </div>, id + "gap-amount")}
-    {visible && display !== "contents" && <>
-      {arrangeable && paddingField}
-      {display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
-      {!arrangeable && paddingField}
-      {field(["margin"], "Outer spacing (margin)", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
-    </>}
-    <AdvancedControls>
-      {container && select("display", "Display", "block", arrangeable ? ["block", "flex", "inline-flex", "grid", "inline-grid", "none"] : ["block", "none"])}
+    {visible && display !== "contents" && display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
+    {visible && <AdvancedControls>
       {flex && select("flexDirection", "Direction", "row", ["row", "column", "row-reverse", "column-reverse"])}
       {flex && select("flexWrap", "Wrap", "nowrap", ["nowrap", "wrap", "wrap-reverse"])}
       {(flex || grid) && <>
@@ -389,13 +384,24 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
         {raw("width", "Width", "Enter a size such as 320px or 50%.", undefined, true)}
         {raw("height", "Height", "Enter a size such as 320px or 50%.", undefined, true)}
         {dimensions.map(([key, label]) => raw(key, label, "Enter a size such as 320px or 50%."))}
+        {select("overflow", "Overflow", "visible", ["visible", "hidden", "clip", "auto", "scroll"])}
+      </>}
+    </AdvancedControls>}
+  </StyleInspectorSection>
+  {visible && display !== "contents" && <>
+    <StyleInspectorSection title="Spacing" shortcut="Layout">
+      {paddingField}
+      {field(["margin"], "Outer spacing (margin)", <Spacing label="Margin" value={style.margin} signed onChange={(margin) => onChange({ margin })} />)}
+      <AdvancedControls>
         {raw("padding", "Padding", "Enter one to four nonnegative lengths.", undefined, true)}
         {raw("margin", "Margin", "Enter one to four lengths or auto.", undefined, true)}
-        {select("position", "Position", "relative", ["relative", "absolute"])}
-        {style.position !== "static" && raw("inset", "Inset", "Enter one to four offsets such as 8px or auto.", "auto")}
-        {select("overflow", "Overflow", "visible", ["visible", "hidden", "clip", "auto", "scroll"])}
-        {raw("zIndex", "Z-index", "Enter a whole number or auto.", "auto")}
-      </>}
-    </AdvancedControls>
-  </StyleInspectorSection>;
+      </AdvancedControls>
+    </StyleInspectorSection>
+    <StyleInspectorSection title="Position & stacking" shortcut="Layout">
+      {select("position", "Position", "relative", ["relative", "absolute"])}
+      {style.position !== "static" && raw("inset", "Inset", "Enter one to four offsets such as 8px or auto.", "auto")}
+      {raw("zIndex", "Z-index", "Enter a whole number or auto.", "auto")}
+    </StyleInspectorSection>
+  </>}
+  </>;
 }

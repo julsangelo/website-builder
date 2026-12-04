@@ -15,6 +15,7 @@ import {
 
 export function ownsText(node: EditorNode) {
   switch (node.type) {
+    case "input":
     case "heading":
     case "text":
     case "button":
@@ -30,7 +31,8 @@ export function ownsText(node: EditorNode) {
       return typeof node.metadata?.preset !== "string"
         && (node.content.title !== undefined || node.content.body !== undefined);
     case "box":
-      return node.content.body !== undefined;
+      return (!node.metadata?.appearance || node.metadata.appearance === "section")
+        && (node.content.body !== undefined || (node.metadata?.appearance === "section" && node.content.title !== undefined));
     case "stack":
       return node.metadata?.appearance !== "split-content"
         && (node.content.title !== undefined || node.content.body !== undefined);
@@ -169,7 +171,7 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
 
   function field(property: TypographyProperty, label: string, children: ReactNode, controlId?: string) {
     return (
-      <InspectorField key={property} inline={property === "fontSize" || property === "lineHeight" || property === "fontWeight"} id={controlId} label={label} properties={[property]} node={node}
+      <InspectorField key={property} compactPair={["fontWeight", "fontSize", "lineHeight", "letterSpacing", "whiteSpace", "textTransform", "textDecorationLine"].includes(property)} id={controlId} label={label} properties={[property]} node={node}
         breakpoint={breakpoint} onReset={() => onReset(property)}>
         {children}
       </InspectorField>
@@ -205,12 +207,16 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
     label,
   ] as const);
   return (
-    <StyleInspectorSection title="Text">
+    <StyleInspectorSection title="Typography" shortcut="Type">
       {field("fontFamily", "Font", <FontPicker id={fieldId("fontFamily")} styles={styles}
         onChange={(value) => onChange({ fontFamily: value })} />, fieldId("fontFamily"))}
       {select("fontWeight", "Weight", weightOptions)}
       {field("fontSize", "Size", <TypographyMeasure label="Size" value={styles.fontSize}
         onChange={(value) => onChange({ fontSize: value })} />)}
+      {field("lineHeight", "Line spacing", <TypographyMeasure label="Line spacing" value={styles.lineHeight}
+        onChange={(value) => onChange({ lineHeight: value })} lineSpacing />)}
+      {field("letterSpacing", "Letter spacing", raw("letterSpacing", "Enter a length such as -0.02em or 1px."),
+        fieldId("letterSpacing"))}
       {field("color", "Text color", (
         <div className="flex min-w-0 items-start gap-2">
           <div className="relative size-8 shrink-0 rounded-md border border-input focus-within:ring-2 focus-within:ring-ring"
@@ -229,13 +235,8 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
         {alignment && !alignmentOptions.some(({ value }) => value === alignment) &&
           <p className="wrap-anywhere text-xs text-zinc-500">{alignment}</p>}
       </>)}
-      {field("lineHeight", "Line spacing", <TypographyMeasure label="Line spacing" value={styles.lineHeight}
-        onChange={(value) => onChange({ lineHeight: value })} lineSpacing />)}
-      <p className="text-[11px] text-zinc-500">Use × for a multiple of the text size.</p>
+      {advancedFields.filter(([property]) => property !== "whiteSpace" || node.type !== "input").map(([property, label, options]) => select(property, label, options))}
       <AdvancedControls>
-        {field("letterSpacing", "Letter spacing", raw("letterSpacing", "Enter a length such as -0.02em or 1px."),
-          fieldId("letterSpacing"))}
-        {advancedFields.map(([property, label, options]) => select(property, label, options))}
         {select("fontStyle", "Style", [["normal", "Normal"], ["italic", "Italic"]])}
         {([
           ["fontFamily", "Custom font family", 'Enter a font family or stack such as Georgia, serif.'],
@@ -246,7 +247,7 @@ export function TypographyInspector({ breakpoint, node, onChange, onReset }: {
           ["textAlign", "Custom alignment", "Enter a text alignment such as start or end."],
         ] as const).map(([property, label, hint]) => {
           const controlId = fieldId(property) + "-advanced";
-          return <div key={property}>
+          return <div key={property} data-style-field={label} data-properties={property}>
             <label className="text-[11px] font-medium text-zinc-700" htmlFor={controlId}>{label}</label>
             {raw(property, hint, controlId)}
           </div>;

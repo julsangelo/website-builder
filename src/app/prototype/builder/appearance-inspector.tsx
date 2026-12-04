@@ -7,25 +7,15 @@ import { resolveStyles, type Breakpoint, type EditorNode, type StyleValues } fro
 import { decodeImage, defaultImageFit } from "./preview-image";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
-const surfaceProperties = [
-  "backgroundColor", "backgroundImage", "opacity", "borderWidth", "borderStyle", "borderColor",
-  "borderRadius", "boxShadow", "mixBlendMode",
-] as const;
 const borderStyles = ["none", "solid", "dashed", "dotted", "double", "hidden", "groove", "ridge", "inset", "outset"] as const;
 const blendModes = [
   "normal", "multiply", "screen", "overlay", "darken", "lighten", "color-dodge", "color-burn",
   "hard-light", "soft-light", "difference", "exclusion", "hue", "saturation", "color", "luminosity",
 ] as const;
 
-type SurfaceProperty = typeof surfaceProperties[number];
+type SurfaceProperty = "backgroundColor" | "backgroundImage" | "opacity" | "borderWidth" | "borderStyle"
+  | "borderColor" | "borderRadius" | "boxShadow" | "mixBlendMode";
 type AppearanceProperty = SurfaceProperty | "objectFit" | "objectPosition";
-
-export function ownsSurface(node: EditorNode) {
-  if (node.type !== "text" && node.type !== "heading") return true;
-  return Object.values(node.styles).some((styles) =>
-    styles && surfaceProperties.some((property) => property !== "opacity" && property !== "mixBlendMode"
-      && styles[property] !== undefined));
-}
 
 export function normalizeBackgroundImage(value: unknown): string | undefined {
   if (typeof value !== "string") return;
@@ -62,7 +52,6 @@ const imagePositions = [
 const corners = ["Top left", "Top right", "Bottom right", "Bottom left"];
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50";
 const imageDefaults = { objectFit: defaultImageFit, objectPosition: "50% 50%" } satisfies Partial<StyleValues>;
-const appearanceGroupClass = "min-w-0 space-y-2 border-t border-zinc-200 pt-3 first:border-0 first:pt-0";
 
 function pixelValue(value: string | number | undefined) {
   if (value === undefined || typeof value === "number") return value === undefined ? "" : String(value);
@@ -272,10 +261,31 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
     onChange({ opacity: `${value}%` });
   }
 
-  const surface = (
-    <StyleInspectorSection title="Appearance">
-      <div role="group" aria-labelledby={`${id}-fill`} className={appearanceGroupClass}>
-        <h3 id={`${id}-fill`} className="text-xs font-semibold text-zinc-950">Fill</h3>
+  return <>
+    {node.type === "image" && <StyleInspectorSection title="Framing" shortcut="Paint">
+          {field("objectFit", "Image fit", () => (
+            <>
+              <InspectorChoices diagramColumns={3} label="Image fit options" value={fit} options={imageFits.map((option) => ({
+                ...option,
+                icon: <span aria-hidden="true" className="aspect-[16/9] w-full max-w-16 rounded-sm border border-zinc-300 bg-zinc-100 bg-[url('/prototype/forma-hero.png')] bg-center bg-no-repeat"
+                  style={{ backgroundSize: option.value === "none" ? "24px" : option.value }} />,
+              }))} onChange={(value) => {
+                const option = imageFits.find((option) => option.value === value);
+                if (option) onChange({ objectFit: option.value });
+              }} />
+              <p className="text-xs text-zinc-600">{imageFits.find((option) => option.value === fit)?.hint ?? "Custom fit. See Advanced."}</p>
+            </>
+          ), false)}
+          {field("objectPosition", "Image position", (fieldId) => select(fieldId, position, imagePositions,
+            (objectPosition) => onChange({ objectPosition })))}
+      <AdvancedControls>
+            {field("objectFit", "Exact image fit", (fieldId) => select(fieldId, fit, [
+              ...imageFits, { value: "fill", label: "Stretch" }, { value: "scale-down", label: "Shrink to fit" },
+            ] as const, (objectFit) => onChange({ objectFit }), true))}
+            {cssValue("objectPosition", "Exact image position", "Enter a position such as top right or 30% 50%.")}
+      </AdvancedControls>
+    </StyleInspectorSection>}
+    <StyleInspectorSection title="Fills" shortcut="Paint">
         {field("backgroundColor", "Fill color", (fieldId) => (
           <div className="space-y-1">
             <ColorPicker id={fieldId} label="Pick fill color" value={styles.backgroundColor} onChange={(backgroundColor) => onChange({ backgroundColor })} />
@@ -286,21 +296,11 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
         {field("backgroundImage", "Fill image", () => (
           <FillImage image={image === "none" ? undefined : image} onChange={(backgroundImage) => onChange({ backgroundImage })} />
         ), false)}
-        {field("opacity", "Opacity", (fieldId) => (
-          <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
-            <input aria-label="Opacity slider" aria-valuetext={validPercentage ? `${percentage}%` : "Custom opacity"}
-              className="h-8 min-w-14 flex-1 accent-orange-600 focus-visible:outline-ring"
-              id={fieldId} type="range" min={0} max={100} step="any" value={validPercentage ? percentage : 100}
-              onChange={(event) => setOpacity(String(Math.round(event.target.valueAsNumber)))} />
-            <div className="flex w-24 items-start gap-1">
-              <InspectorNumber label="Opacity percentage" max={100} value={validPercentage ? percentage : ""} placeholder="Custom" onChange={setOpacity} />
-              <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">%</span>
-            </div>
-          </div>
-        ))}
-      </div>
-      <div role="group" aria-labelledby={`${id}-border`} className={appearanceGroupClass}>
-        <h3 id={`${id}-border`} className="text-xs font-semibold text-zinc-950">Border</h3>
+      <AdvancedControls>
+        {cssValue("backgroundColor", "Exact fill color", "Enter a color such as #275d38, plum, or transparent.")}
+      </AdvancedControls>
+    </StyleInspectorSection>
+    <StyleInspectorSection title="Borders" shortcut="Paint">
         {field("borderStyle", "Border style", (fieldId) => select(fieldId, borderStyle, [
           { value: "default", label: "Default" }, { value: "none", label: "None" },
           { value: "solid", label: "Solid" }, { value: "dashed", label: "Dashed" },
@@ -322,8 +322,26 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
         {!borderOff && field("borderColor", "Border color", (fieldId) => (
           <ColorPicker id={fieldId} label="Pick border color" value={styles.borderColor} onChange={(borderColor) => onChange({ borderColor })} />
         ))}
-      </div>
-      <div className={appearanceGroupClass}>
+      <AdvancedControls>
+        {field("borderStyle", "Exact border style", (fieldId) => select(fieldId, borderStyle, borderStyles.map((value) => ({ value, label: value })),
+          (borderStyle) => onChange({ borderStyle }), true))}
+        {!borderOff && cssValue("borderWidth", "Exact border width", "Enter a width such as 2px or thin.")}
+        {!borderOff && cssValue("borderColor", "Exact border color", "Enter a color such as #275d38 or currentColor.")}
+      </AdvancedControls>
+    </StyleInspectorSection>
+    <StyleInspectorSection title="Appearance" shortcut="Paint">
+        {field("opacity", "Opacity", (fieldId) => (
+          <div className="flex flex-wrap items-start gap-x-3 gap-y-1">
+            <input aria-label="Opacity slider" aria-valuetext={validPercentage ? `${percentage}%` : "Custom opacity"}
+              className="h-8 min-w-14 flex-1 accent-orange-600 focus-visible:outline-ring"
+              id={fieldId} type="range" min={0} max={100} step="any" value={validPercentage ? percentage : 100}
+              onChange={(event) => setOpacity(String(Math.round(event.target.valueAsNumber)))} />
+            <div className="flex w-24 items-start gap-1">
+              <InspectorNumber label="Opacity percentage" max={100} value={validPercentage ? percentage : ""} placeholder="Custom" onChange={setOpacity} />
+              <span aria-hidden="true" className="pt-2 text-xs text-zinc-600">%</span>
+            </div>
+          </div>
+        ))}
         {field("borderRadius", "Corners", () => (
           <div className="space-y-1">
             <InspectorChoices label="Corner mode" value={separateCorners || mixedCorners ? "separate" : "linked"} options={[
@@ -354,8 +372,14 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
             )}
           </div>
         ), false)}
-      </div>
-      <div className={appearanceGroupClass}>
+      <AdvancedControls>
+        {cssValue("opacity", "Exact opacity", "Enter a number from 0 to 1 or a percentage from 0% to 100%.", normalizeOpacity)}
+        {cssValue("borderRadius", "Exact corner radius", "Enter a radius such as 12px or 50%.")}
+        {field("mixBlendMode", "Blend mode", (fieldId) => select(fieldId, styles.mixBlendMode ?? "normal",
+          blendModes.map((value) => ({ value, label: value.replaceAll("-", " ") })), (mixBlendMode) => onChange({ mixBlendMode })))}
+      </AdvancedControls>
+    </StyleInspectorSection>
+    <StyleInspectorSection title="Effects" shortcut="Paint">
         {field("boxShadow", "Shadow", () => (
           <>
             <InspectorChoices diagramColumns={4} label="Shadow presets" options={shadows.map((option) => ({
@@ -367,52 +391,9 @@ export function AppearanceInspector({ breakpoint, node, onChange, onReset }: {
             {!shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
           </>
         ), false)}
-      </div>
       <AdvancedControls>
-        {cssValue("backgroundColor", "Exact fill color", "Enter a color such as #275d38, plum, or transparent.")}
-        {cssValue("opacity", "Exact opacity", "Enter a number from 0 to 1 or a percentage from 0% to 100%.", normalizeOpacity)}
-        {field("borderStyle", "Exact border style", (fieldId) => select(fieldId, borderStyle, borderStyles.map((value) => ({ value, label: value })),
-          (borderStyle) => onChange({ borderStyle }), true))}
-        {cssValue("borderWidth", "Exact border width", "Enter a width such as 2px or thin.")}
-        {cssValue("borderColor", "Exact border color", "Enter a color such as #275d38 or currentColor.")}
-        {cssValue("borderRadius", "Exact corner radius", "Enter a radius such as 12px or 50%.")}
         {cssValue("boxShadow", "Custom shadow", "Enter a shadow such as 0 4px 12px #0003, or none.")}
-        {field("mixBlendMode", "Blend mode", (fieldId) => select(fieldId, styles.mixBlendMode ?? "normal",
-          blendModes.map((value) => ({ value, label: value.replaceAll("-", " ") })), (mixBlendMode) => onChange({ mixBlendMode })))}
-        {node.type === "image" && (
-          <>
-            {field("objectFit", "Exact image fit", (fieldId) => select(fieldId, fit, [
-              ...imageFits, { value: "fill", label: "Stretch" }, { value: "scale-down", label: "Shrink to fit" },
-            ] as const, (objectFit) => onChange({ objectFit }), true))}
-            {cssValue("objectPosition", "Exact image position", "Enter a position such as top right or 30% 50%.")}
-          </>
-        )}
       </AdvancedControls>
     </StyleInspectorSection>
-  );
-
-  return (
-    <>
-      {node.type === "image" && (
-        <StyleInspectorSection title="Framing">
-          {field("objectFit", "Image fit", () => (
-            <>
-              <InspectorChoices diagramColumns={3} label="Image fit options" value={fit} options={imageFits.map((option) => ({
-                ...option,
-                icon: <span aria-hidden="true" className="aspect-[16/9] w-full max-w-16 rounded-sm border border-zinc-300 bg-zinc-100 bg-[url('/prototype/forma-hero.png')] bg-center bg-no-repeat"
-                  style={{ backgroundSize: option.value === "none" ? "24px" : option.value }} />,
-              }))} onChange={(value) => {
-                const option = imageFits.find((option) => option.value === value);
-                if (option) onChange({ objectFit: option.value });
-              }} />
-              <p className="text-xs text-zinc-600">{imageFits.find((option) => option.value === fit)?.hint ?? "Custom fit. See Advanced."}</p>
-            </>
-          ), false)}
-          {field("objectPosition", "Image position", (fieldId) => select(fieldId, position, imagePositions,
-            (objectPosition) => onChange({ objectPosition })))}
-        </StyleInspectorSection>
-      )}
-      {surface}
-    </>
-  );
+  </>;
 }

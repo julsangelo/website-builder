@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  Fragment,
   type CSSProperties,
   type DragEvent,
   type KeyboardEvent as ReactKeyboardEvent,
@@ -107,7 +106,8 @@ import { ChromeHost, PreviewChrome } from "./preview-chrome";
 import { StyleEnvironments, usePreviewConditions, useStyleEnvironment } from "./preview-conditions";
 import { previewStyles } from "./preview-styles";
 import { PreviewKeyframes } from "./preview-keyframes";
-import { AppearanceInspector, ownsSurface } from "./appearance-inspector";
+import { useStyleNavigation } from "./style-navigation";
+import { AppearanceInspector } from "./appearance-inspector";
 import { LayoutInspector } from "./layout-inspector";
 import { ButtonLinkControl, PreviewText } from "./preview-content";
 import { defaultImageFit, PreviewImage, type ImageEdit } from "./preview-image";
@@ -1687,7 +1687,7 @@ function StyleLayerName({ name }: { name: string }) {
   return (
     <Tooltip disabled={!truncated}>
       <TooltipTrigger
-        className="min-w-0 truncate rounded-sm font-medium text-zinc-950 focus-visible:outline-2 focus-visible:outline-orange-500"
+        className="min-w-0 max-w-4/5 truncate rounded-sm font-medium text-zinc-950 focus-visible:outline-2 focus-visible:outline-orange-500"
         render={<span ref={nameRef} />}
         tabIndex={truncated ? 0 : undefined}
       >
@@ -1698,11 +1698,12 @@ function StyleLayerName({ name }: { name: string }) {
   );
 }
 
-function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint: Breakpoint }) {
+function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorActions; breakpoint: Breakpoint; query: string; setQuery: (value: string) => void }) {
   const environments = useContext(StyleEnvironments);
   const { page, selectedNode: node } = actions;
   const [tab, setTab] = useState("style");
   const gesture = useRef<symbol | undefined>(undefined);
+  const navigation = useStyleNavigation(query, setQuery);
   const hasSettings = node?.type === "heading" || node?.type === "input";
   const hiddenNode = page && node ? ancestorNodes(page, node).reverse().find(
     (ancestor) => !ancestor.visible || resolveStyles(ancestor, breakpoint, environments.get(ancestor.id)).display === "none",
@@ -1711,7 +1712,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
   const device = canvasViewportPresets[breakpoint === "base" ? "desktop" : breakpoint].label;
   const selectionKey = page && node ? page.id + ":" + node.id : undefined;
   const text = node && ownsText(node) && <TypographyInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
-  const appearance = node && ownsSurface(node) && <AppearanceInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
+  const appearance = node && <AppearanceInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
   const textFirst = node?.type === "heading" || node?.type === "text";
 
   function changeStyle(styles: Partial<StyleValues>) {
@@ -1725,7 +1726,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
   return (
     <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-white">
       <Tabs className="min-h-0 flex-1 !gap-0" onValueChange={(value) => setTab(String(value))} value={hasSettings ? tab : "style"}>
-        <div className="flex h-12 shrink-0 items-center border-b border-zinc-200 px-4 text-xs"><TabsList className="!grid !h-full !w-40 grid-cols-2 !gap-0 !p-0" variant="line"><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs data-active:text-zinc-950 after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600" value="style">Style</TabsTrigger><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600 disabled:opacity-40" disabled={!hasSettings} value="settings">Settings</TabsTrigger></TabsList></div>
+        <div className="flex h-12 shrink-0 items-center border-b border-zinc-200 px-4 text-xs"><TabsList className="!grid !h-full !w-40 grid-cols-2 !gap-0 !p-0" variant="line"><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs data-active:text-zinc-950 after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600" value="style">Style</TabsTrigger><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600 disabled:opacity-40" disabled={!hasSettings} value="settings">Settings</TabsTrigger></TabsList>{node && (!hasSettings || tab === "style") && navigation.menu}</div>
         <TabsContent className="min-h-0 min-w-0 flex-col not-data-hidden:flex focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500" value="style"
           onFocusCapture={(event) => { gesture.current = event.target instanceof HTMLInputElement ? Symbol() : undefined; }}
           onBlurCapture={() => { gesture.current = undefined; }}
@@ -1734,12 +1735,17 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
           }}
         >
           {node && (
-            <div className="shrink-0 border-b border-zinc-200 px-4 py-2">
+            <div className="shrink-0 space-y-2 border-b border-zinc-200 bg-[#faf9f7] px-3 py-2.5">
               <p className="flex min-w-0 items-baseline gap-1.5 text-xs">
                 <StyleLayerName key={selectionKey} name={layerName} />
-                <span className="shrink-0 text-zinc-600">{" · "}{device}</span>
                 <Button aria-label="Duplicate selected layer" size="icon-xs" variant="ghost" className="ml-auto shrink-0" onClick={() => actions.duplicate(node)}><Copy /></Button>
               </p>
+              <div aria-label="Style scope" role="group" className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="mr-auto font-medium text-zinc-600">Editing styles</span>
+                <span className="rounded-full border border-zinc-200 bg-white px-2 font-medium">{device}</span>
+                <span className="rounded-full border border-zinc-200 bg-white px-2 font-medium">Default</span>
+              </div>
+              {navigation.controls}
               {hiddenNode && (
                 <p className="mt-1 flex items-start gap-1.5 text-[11px] text-zinc-600">
                   <EyeOff aria-hidden="true" className="mt-0.5 size-3 shrink-0" />
@@ -1755,16 +1761,20 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
           <ScrollArea
             className="min-h-0 flex-1 [&_[data-slot=scroll-area-content]]:w-full"
             key={selectionKey}
+            viewportProps={{ onScroll: event => navigation.trackScroll(event.currentTarget) }}
             viewportClassName="scroll-pt-10 focus-visible:-outline-offset-2"
           >
             {node ? (
-              <Fragment key={breakpoint}>
-                {textFirst && text}
-                {node.type === "image" && appearance}
-                {page && node.type !== "text" && <LayoutInspector breakpoint={breakpoint} node={node} layerName={layerName} page={page} onChange={changeStyle} onReset={resetStyle} />}
-                {!textFirst && text}
-                {node.type !== "image" && appearance}
-              </Fragment>
+              <>
+                {navigation.searching && navigation.results}
+                <div key={breakpoint} hidden={navigation.searching} ref={navigation.contentRef}>
+                  {textFirst && text}
+                  {node.type === "image" && appearance}
+                  {page && <LayoutInspector breakpoint={breakpoint} node={node} layerName={layerName} page={page} onChange={changeStyle} onReset={resetStyle} />}
+                  {!textFirst && text}
+                  {node.type !== "image" && appearance}
+                </div>
+              </>
             ) : (
               <p className="p-4 text-xs/5 text-zinc-600">Select an element on the canvas or in Layers to edit its style.</p>
             )}
@@ -1802,7 +1812,7 @@ function Inspector({ actions, breakpoint }: { actions: EditorActions; breakpoint
   );
 }
 
-function Canvas({ actions, compact, onViewportChange, page, pageMenu, variant, viewport }: { actions: EditorActions; compact: boolean; onViewportChange: (viewport: CanvasViewport) => void; page: BuilderPage | null; pageMenu?: ReactNode; variant: VariantKey; viewport: CanvasViewport }) {
+function Canvas({ actions, compact, inspector, onViewportChange, page, pageMenu, variant, viewport }: { actions: EditorActions; compact: boolean; inspector: ReactNode; onViewportChange: (viewport: CanvasViewport) => void; page: BuilderPage | null; pageMenu?: ReactNode; variant: VariantKey; viewport: CanvasViewport }) {
   const artboardRef = useRef<HTMLElement>(null);
   const canvasStageRef = useRef<HTMLDivElement>(null);
   const scrollViewportRef = useRef<HTMLDivElement>(null);
@@ -2192,7 +2202,7 @@ function Canvas({ actions, compact, onViewportChange, page, pageMenu, variant, v
           </CompactPanel>
           {compact && variant !== "b" && (
             <CompactPanel icon={Settings2} title="Inspector">
-              <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} />
+              {inspector}
             </CompactPanel>
           )}
         </div>
@@ -2238,6 +2248,8 @@ function FormaVariant({
   variant: VariantKey;
   viewport: CanvasViewport;
 }) {
+  const [query, setQuery] = useState("");
+  const inspector = <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} query={query} setQuery={setQuery} />;
   const showNavigator = !compact && variant !== "c";
   const showInspector = !compact && variant !== "b";
   const PageIcon = page?.icon ?? FileText;
@@ -2266,8 +2278,8 @@ function FormaVariant({
       <div className="h-[calc(100vh-4rem)] min-h-0 overflow-hidden">
         <ResizablePanelGroup className="h-full min-h-0" id={`workspace-${variant}`} orientation="horizontal">
           {showNavigator && <><ResizablePanel defaultSize="244px" id="navigator" maxSize="380px" minSize="200px"><Navigator actions={actions} onAddPage={onAddPage} onDeletePage={onDeletePage} onRenamePage={onRenamePage} onSelectPage={onSelectPage} pages={pages} selectedPageId={selectedPageId} /></ResizablePanel><ResizableHandle className="bg-zinc-200 hover:bg-orange-500" withHandle /></>}
-          <ResizablePanel defaultSize={compact ? "100" : "60"} id="canvas" minSize={compact ? "280px" : "440px"}><Canvas actions={actions} compact={compact} onViewportChange={onViewportChange} page={page} pageMenu={pageMenu || undefined} variant={variant} viewport={viewport} /></ResizablePanel>
-          {showInspector && <><ResizableHandle className="bg-zinc-200 hover:bg-orange-500" withHandle /><ResizablePanel defaultSize="288px" id="inspector" maxSize="420px" minSize="240px"><Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} /></ResizablePanel></>}
+          <ResizablePanel defaultSize={compact ? "100" : "60"} id="canvas" minSize={compact ? "280px" : "440px"}><Canvas actions={actions} compact={compact} inspector={inspector} onViewportChange={onViewportChange} page={page} pageMenu={pageMenu || undefined} variant={variant} viewport={viewport} /></ResizablePanel>
+          {showInspector && <><ResizableHandle className="bg-zinc-200 hover:bg-orange-500" withHandle /><ResizablePanel defaultSize="288px" id="inspector" maxSize="420px" minSize="240px">{inspector}</ResizablePanel></>}
         </ResizablePanelGroup>
       </div>
     </div>

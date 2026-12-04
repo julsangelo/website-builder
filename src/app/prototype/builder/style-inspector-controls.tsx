@@ -8,17 +8,19 @@ import { Input } from "@/components/ui/input";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { resolveStyleProperty, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
 
-export function StyleInspectorSection({ title, children }: { title: string; children: ReactNode }) {
+export type StyleShortcut = "Type" | "Layout" | "Paint" | "Motion";
+
+export function StyleInspectorSection({ title, shortcut, children }: { title: string; shortcut: StyleShortcut; children: ReactNode }) {
   const [expanded, setExpanded] = useState(true);
   const id = useId();
 
   return (
-    <section className="@container min-w-0">
+    <section className="@container min-w-0 border-b border-zinc-200" data-style-section={title} data-shortcut={shortcut}>
       <h2 className="sticky top-0 z-10 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.08)]">
         <Button
           aria-controls={id}
           aria-expanded={expanded}
-          className="h-10 w-full justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-50 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 aria-expanded:bg-white"
+          className="h-9 w-full justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-50 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 aria-expanded:bg-white"
           onClick={() => setExpanded((open) => !open)}
           variant="ghost"
         >
@@ -26,7 +28,9 @@ export function StyleInspectorSection({ title, children }: { title: string; chil
           <ChevronDown aria-hidden="true" className={`size-3.5 text-zinc-500 ${expanded ? "" : "-rotate-90"}`} />
         </Button>
       </h2>
-      <div className="space-y-2 p-4" hidden={!expanded} id={id}>{children}</div>
+      <div className={title === "Typography"
+        ? "grid grid-cols-2 gap-2 px-3 pb-3 pt-2 [&>*:not([data-compact-pair])]:col-span-2"
+        : "space-y-2 px-3 pb-3 pt-2"} hidden={!expanded} id={id}>{children}</div>
     </section>
   );
 }
@@ -92,7 +96,7 @@ function propertyLabel(property: keyof StyleValues) {
   return property[0].toUpperCase() + property.slice(1).replace(/[A-Z]/g, (letter) => " " + letter.toLowerCase());
 }
 
-export function InspectorField({ label, id, node, breakpoint, properties, rendererDefault, inline = false, onReset, children }: {
+export function InspectorField({ label, id, node, breakpoint, properties, rendererDefault, inline = false, compactPair = false, onReset, children }: {
   label: string;
   id?: string;
   node: EditorNode;
@@ -100,6 +104,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
   properties: readonly (keyof StyleValues)[];
   rendererDefault?: string;
   inline?: boolean;
+  compactPair?: boolean;
   onReset: () => void;
   children: ReactNode;
 }) {
@@ -126,7 +131,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
   }
 
   return (
-    <div className={`min-w-0 items-center gap-x-2 gap-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring ${inline
+    <div data-compact-pair={compactPair || undefined} data-style-field={label} data-properties={properties.join(" ")} className={`min-w-0 items-center gap-x-2 gap-y-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring ${inline
       ? "grid grid-cols-[auto_minmax(0,8rem)] justify-between"
       : "flex flex-wrap"}`} role="group" aria-label={label} tabIndex={-1}>
       <label htmlFor={id} className="col-start-1 row-start-1 text-xs font-medium text-zinc-800">{label}</label>
@@ -156,7 +161,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
           {propertyLabel(property)} · {sourceLabel(current.source)}
         </li>)}
       </ul>}
-      <div className={inline ? "col-start-2 row-start-1 min-w-0" : "w-full min-w-0 space-y-1"}>{children}</div>
+      <div data-style-control="" className={inline ? "col-start-2 row-start-1 min-w-0" : "w-full min-w-0 space-y-1"}>{children}</div>
     </div>
   );
 }

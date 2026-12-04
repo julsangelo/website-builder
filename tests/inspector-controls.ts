@@ -6,7 +6,7 @@ export function restoreStyle(panel: Page | Locator, name: string) {
   return panel.getByRole("group", { name, exact: true }).getByRole("button", { name: /^Restore / });
 }
 
-export async function openAdvanced(page: Page, title = "Layout") {
+export async function openAdvanced(page: Page, title = "Layout & size") {
   const section = stylePanel(page).getByRole("button", { name: title, exact: true }).locator("xpath=ancestor::section[1]");
   const details = section.locator("details");
   if (await details.getAttribute("open") === null) await details.locator("summary").click();

@@ -24,7 +24,7 @@ export function previewStyles(node: EditorNode, resolved: StyleValues) {
   const surface: StyleValues = {};
   const text: StyleValues = {};
   const inner = innerSurfaceTypes.has(node.type);
-  const hasText = node.type === "input" || ownsText(node);
+  const hasText = ownsText(node);
   for (const [property, value] of Object.entries(declarations)) {
     const itemProperty = property.startsWith("--") || itemProperties.has(property) || itemPrefixes.some(prefix => property.startsWith(prefix));
     const glyphProperty = textProperties.has(property) || property.startsWith("font") || property.startsWith("text");
