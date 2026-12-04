@@ -83,6 +83,167 @@ async function dragOver(page: Page, source: Locator, target: Locator, targetFrac
 
 const viewports = ["Desktop", "Tablet", "Mobile"] as const;
 
+test("Border and outline style the visible surfaces independently of editor chrome", async ({ page }) => {
+  const { studio } = fixture([]);
+  const action = createBlock("action", "button", { buttonLabel: "Save changes" });
+  const divider = createBlock("rule", "divider");
+  const input = createBlock("field", "input", { body: "Email address" });
+  for (const [node, label] of [[action, "Action"], [divider, "Rule"], [input, "Field"]] as const) {
+    node.metadata = { label };
+    studio.nodes[node.id] = node;
+    studio.rootIds.push(node.id);
+  }
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const select = (name: string) => panel.getByRole("combobox", { name, exact: true });
+  const add = async (name: "Border" | "Outline") => {
+    await button(panel, "Add border or outline").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const surface = (id: string) => preview(page, id).locator("[data-style-surface]");
+  await button(row(page, action.id), "Action").click();
+  await expect(panel.getByText("No borders or outline")).toBeVisible();
+  await add("Border");
+  await select("Sides").selectOption("Bottom");
+  await select("Border style").selectOption("dashed");
+  await field(panel, "Border width in pixels").fill("5");
+  await panel.getByLabel("Pick border color").fill("#275d38");
+  await button(panel, "Separate").click();
+  const corners = [["Top left", "4"], ["Top right", "8"], ["Bottom right", "12"], ["Bottom left", "16"]] as const;
+  for (const [corner, radius] of corners) {
+    await field(panel, corner + " radius in pixels").fill(radius);
+    await expect(surface(action.id)).toHaveCSS("border-" + corner.toLowerCase().replace(" ", "-") + "-radius", radius + "px");
+  }
+  await add("Outline");
+  await select("Outline style").selectOption("solid");
+  await field(panel, "Outline width").fill("3px");
+  await field(panel, "Outline offset").fill("6px");
+  await field(panel, "Outline color").fill("rgb(173 66 20 / 60%)");
+  const label = surface(action.id);
+  await expect(label).toHaveCSS("border-bottom-width", "5px");
+  await expect(label).toHaveCSS("border-bottom-style", "dashed");
+  await expect(label).toHaveCSS("border-bottom-color", "rgb(39, 93, 56)");
+  for (const edge of ["top", "right", "left"]) await expect(label).toHaveCSS("border-" + edge + "-color", "rgba(0, 0, 0, 0)");
+  await expect(label).toHaveCSS("outline-width", "3px");
+  await expect(label).toHaveCSS("outline-offset", "6px");
+  await expect(label).toHaveCSS("outline-color", "rgba(173, 66, 20, 0.6)");
+  const ring = page.locator('[data-chrome-for="action"]');
+  await expect(ring).toHaveCSS("outline-width", "2px");
+  await expect(ring).toHaveCSS("outline-offset", "2px");
+  await button(page, "Tablet viewport").click();
+  await select("Sides").selectOption("Bottom");
+  await panel.getByLabel("Pick border color").fill("#123456");
+  await expect(label).toHaveCSS("border-bottom-color", "rgb(18, 52, 86)");
+  await restoreStyle(panel, "Border color").click();
+  await expect(label).toHaveCSS("border-bottom-color", "rgb(39, 93, 56)");
+  await button(page, "Desktop viewport").click();
+
+  await button(row(page, divider.id), "Rule").click();
+  await expect(ring).toHaveCount(0);
+  await expect(label).toHaveCSS("outline-offset", "6px");
+  await add("Border");
+  await select("Sides").selectOption("Top");
+  await select("Border style").selectOption("dotted");
+  await field(panel, "Border width in pixels").fill("4");
+  await panel.getByLabel("Pick border color").fill("#ad4214");
+  const rule = preview(page, divider.id).locator("[data-slot=separator]");
+  await expect(rule).toHaveCSS("border-top-width", "4px");
+  await expect(rule).toHaveCSS("border-top-style", "dotted");
+  await expect(rule).toHaveCSS("border-top-color", "rgb(173, 66, 20)");
+  await expect(rule).toHaveCSS("height", "4px");
+
+  await button(row(page, input.id), "Field").click();
+  await add("Outline");
+  await select("Outline style").selectOption("dashed");
+  await field(panel, "Outline offset").fill("-2px");
+  await field(panel, "Opacity percentage").fill("65");
+  await select("Blend mode").selectOption("multiply");
+  const control = preview(page, input.id).getByRole("textbox", { name: "Email address" });
+  await control.fill("studio@example.com");
+  await expect(control).toHaveValue("studio@example.com");
+  await expect(control).toBeFocused();
+  await expect(control).toHaveCSS("outline-style", "dashed");
+  await expect(control).toHaveCSS("outline-offset", "-2px");
+  await expect(control).toHaveCSS("opacity", "0.65");
+  await expect(control).toHaveCSS("mix-blend-mode", "multiply");
+});
+
+test("Appearance composites paint and content separately and hides a subtree only on the selected device", async ({ page }) => {
+  const { studio } = fixture([]);
+  const parent = createBlock("parent", "stack");
+  parent.metadata = { label: "Parent", appearance: "preset-form" };
+  parent.styles.base = { display: "grid", backgroundColor: "#e2dbc9" };
+  const child = createBlock("child", "button", { buttonLabel: "Labeled surface" });
+  child.metadata = { label: "Child" };
+  child.styles.base = { backgroundColor: "#663399" };
+  parent.childIds = [child.id];
+  child.parentId = parent.id;
+  studio.rootIds = [parent.id];
+  studio.nodes = { [parent.id]: parent, [child.id]: child };
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const selectLayer = (id: string, name: string) => button(row(page, id), name).click();
+  await selectLayer(child.id, "Child");
+  const label = preview(page, child.id).getByText("Labeled surface");
+  const alpha = field(panel, "Fill color alpha percentage");
+  const originalTextColor = await label.evaluate(element => getComputedStyle(element).color);
+  await alpha.fill("40");
+  await expect(label).toHaveCSS("background-color", /0\.4\)|\/ 0\.4\)/);
+  await expect(label).toHaveCSS("color", originalTextColor);
+  await expect(label).toHaveCSS("opacity", "1");
+  const translucentFill = await label.screenshot();
+  await alpha.fill("100");
+  await field(panel, "Opacity percentage").fill("40");
+  await expect(label).toHaveCSS("background-color", "rgb(102, 51, 153)");
+  await expect(label).toHaveCSS("opacity", "0.4");
+  await expect(label).toHaveCSS("background-blend-mode", "normal");
+  const translucentElement = await label.screenshot();
+  expect(translucentElement.equals(translucentFill)).toBe(false);
+  await panel.getByRole("combobox", { name: "Blend mode", exact: true }).selectOption("multiply");
+  await expect(label).toHaveCSS("mix-blend-mode", "multiply");
+  await expect(label).toHaveCSS("background-blend-mode", "normal");
+  expect((await label.screenshot()).equals(translucentElement)).toBe(false);
+
+  await selectLayer(parent.id, "Parent");
+  const parentFrame = preview(page, parent.id);
+  const height = await parentFrame.evaluate(element => element.getBoundingClientRect().height);
+  const visibility = panel.getByRole("combobox", { name: "Visibility", exact: true });
+  await visibility.selectOption("hidden");
+  await expect(label).toBeHidden();
+  await expect.poll(() => parentFrame.evaluate(element => element.getBoundingClientRect().height)).toBe(height);
+  await restoreStyle(panel, "Visibility").click();
+  await expect(label).toBeVisible();
+  await panel.getByRole("switch", { name: "Hide on Desktop" }).check();
+  await expect(parentFrame).toHaveCount(0);
+  await selectLayer(child.id, "Child");
+  await expect(panel.getByText("Hidden on the canvas because an ancestor layer is hidden.")).toBeVisible();
+  await expect(button(row(page, child.id), "Child")).toHaveAttribute("aria-current", "true");
+  for (const device of ["Tablet", "Mobile"]) {
+    await button(page, device + " viewport").click();
+    await expect(parentFrame).toHaveCSS("display", "grid");
+    await expect(label).toBeVisible();
+    await expect(label).toHaveCSS("opacity", "0.4");
+  }
+  await button(page, "Desktop viewport").click();
+  await expect(parentFrame).toHaveCount(0);
+  await expect(savedStatus(page)).toBeVisible();
+  await page.reload();
+  await selectLayer(parent.id, "Parent");
+  await expect(panel.getByRole("switch", { name: "Hide on Desktop" })).toBeChecked();
+  await button(row(page, parent.id), "Hide Parent").click();
+  await button(panel, "Reset hide on Desktop").click();
+  await expect(panel.getByRole("switch", { name: "Hide on Desktop" })).not.toBeChecked();
+  for (const device of viewports) {
+    await button(page, device + " viewport").click();
+    await expect(parentFrame).toHaveCount(0);
+  }
+  const savedParent = (await stored(page)).document.pages[0].nodes[parent.id];
+  expect(savedParent.visible).toBe(false);
+  expect(savedParent.hiddenAt).toBeUndefined();
+  await button(row(page, parent.id), "Show Parent").click();
+  await expect(label).toBeVisible();
+});
+
 test("a wrapping Box becomes a named Grid and retains child placement across moves and breakpoints", async ({ page, context }) => {
   const { studio } = fixture([]);
   const box = createBlock("layout-box", "box");
@@ -1476,7 +1637,7 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(preview(page, heading.id)).toHaveAttribute("aria-pressed", "true");
   await expect(context).toHaveText(name);
   await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
-  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Borders", "Appearance", "Effects"]);
+  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Border & outline", "Appearance", "Effects"]);
 
   const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
   await handle.press("End");

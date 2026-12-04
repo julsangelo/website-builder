@@ -1029,6 +1029,8 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   await expect(card).toHaveCSS("background-image", /forma-project-3\.png/);
   await placeSolidBelowImage();
   await page.locator('input[type="color"]').and(page.getByLabel("Pick fill color")).fill("#f5eee0");
+  await page.getByRole("button", { name: "Add border or outline" }).click();
+  await page.getByRole("menuitem", { name: "Border", exact: true }).click();
   await option("Border style").selectOption("dashed");
   await field("Border width in pixels").fill("4");
   await page.locator('input[type="color"]').and(page.getByLabel("Border color")).fill("#275d38");

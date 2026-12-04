@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import { boxParts, boxShorthands, clearLayoutLonghands, gapAxis, gridLines, layoutLonghands } from "./builder-layout.ts";
+import { boxParts, clearStyleLonghands, gapAxis, gridLines, sideShorthands, styleLonghands } from "./builder-layout.ts";
 import type { Breakpoint, EditorNode } from "./builder-document.ts";
 
 export type StyleValues = CSSProperties & Partial<Record<`--${string}`, string | number>>;
@@ -125,7 +125,7 @@ function styleLayers(node: EditorNode, breakpoint: Breakpoint, env: StyleEnviron
 export function resolveStyles(node: EditorNode, breakpoint: Breakpoint, env: StyleEnvironment = {}): StyleValues {
   const result: StyleValues = {};
   for (const { styles } of styleLayers(node, breakpoint, env)) {
-    clearLayoutLonghands(result, styles);
+    clearStyleLonghands(result, styles);
     Object.assign(result, styles);
   }
   return result;
@@ -138,9 +138,9 @@ export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, p
   let fallback = current;
   let local = false;
   for (const layer of styleLayers(node, breakpoint, env)) {
-    const boxShorthand = boxShorthands.find(shorthand => (layoutLonghands[shorthand] as readonly string[]).includes(property));
+    const boxShorthand = sideShorthands.find(shorthand => (styleLonghands[shorthand] as readonly string[]).includes(property));
     if (boxShorthand) {
-      const index = (layoutLonghands[boxShorthand] as readonly string[]).indexOf(property);
+      const index = (styleLonghands[boxShorthand] as readonly string[]).indexOf(property);
       const value = layer.styles[property] ?? boxParts(boxShorthand, layer.styles[boxShorthand])?.[index];
       if (value !== undefined || layer.styles[boxShorthand] !== undefined) {
         current = { source: layer.source, ...(layer.when && { when: layer.when }), value };

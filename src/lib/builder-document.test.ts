@@ -126,6 +126,49 @@ test("Hero and Content + media insert ordered, addressable subtrees atomically",
   }
 });
 
+test("border side and corner resets preserve older shorthand declarations on the other edges", () => {
+  const page = blankPage();
+  const node = createBlock("button", "button");
+  node.styles = {
+    base: { borderBottomWidth: "2px", borderTopLeftRadius: "3px" },
+    tablet: { borderWidth: "1px 2px 4px", borderRadius: "12px 8px / 4px" },
+  };
+  page.nodes[node.id] = node;
+  page.rootIds = [node.id];
+  const target = { pageId: page.id, nodeId: node.id, breakpoint: "tablet" } as const;
+  const original = documentWith(page);
+  assert.equal(resolveStyleProperty(node, "tablet", "borderBottomWidth").resetTo?.value, "2px");
+  assert.equal(resolveStyleProperty(node, "tablet", "borderTopLeftRadius").current.value, "12px 4px");
+  const document = applyDocumentOperation(original, {
+    ...target, type: "node.resetStyle", property: ["borderBottomWidth", "borderTopLeftRadius"],
+  });
+  const reset = document.pages[0].nodes[node.id];
+  assert.equal(resolveStyleProperty(reset, "tablet", "borderBottomWidth").current.value, "2px");
+  assert.equal(resolveStyleProperty(reset, "tablet", "borderRightWidth").current.value, "2px");
+  assert.equal(resolveStyleProperty(reset, "tablet", "borderTopLeftRadius").current.value, "3px");
+  assert.equal(resolveStyleProperty(reset, "tablet", "borderBottomRightRadius").current.value, "12px 4px");
+  assert.deepEqual(reset.styles.base, node.styles.base);
+});
+
+test("device hiding round-trips independently of cascading display and the Layers eye", () => {
+  const document = insertPreset("hero");
+  const page = document.pages[0];
+  const id = page.rootIds[0];
+  const target = { pageId: page.id, nodeId: id };
+  const desktop = { ...target, type: "node.setBreakpointHidden", breakpoint: "base" } as const;
+  const hidden = applyDocumentOperation(document, { ...desktop, hidden: true });
+  const alsoGloballyHidden = applyDocumentOperation(hidden, { ...target, type: "node.setVisibility", visible: false });
+  const save = JSON.stringify({ document: alsoGloballyHidden, selectedPageId: page.id });
+  const loaded = loadEditorSave(JSON.parse(save)).document;
+  const restored = loaded.pages[0].nodes[id];
+  assert.deepEqual(restored.hiddenAt, { base: true });
+  assert.equal(resolveStyles(restored, "base").display, "grid");
+  const reset = applyDocumentOperation(loaded, { ...desktop, hidden: false }).pages[0].nodes[id];
+  assert.equal(reset.hiddenAt, undefined);
+  assert.equal(reset.visible, false);
+  assert.deepEqual(reset.styles, page.nodes[id].styles);
+});
+
 test("Quick insert uses sibling and container positions and keeps Sections at the root", () => {
   const document = insertPreset("hero");
   const [page] = document.pages;

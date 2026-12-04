@@ -12,27 +12,45 @@ export const layoutLonghands = {
   gridColumn: ["gridColumnStart", "gridColumnEnd"],
 } as const;
 
-export const boxShorthands = ["margin", "padding", "inset", "overflow"] as const;
+export const borderLonghands = {
+  borderWidth: ["borderTopWidth", "borderRightWidth", "borderBottomWidth", "borderLeftWidth"],
+  borderStyle: ["borderTopStyle", "borderRightStyle", "borderBottomStyle", "borderLeftStyle"],
+  borderColor: ["borderTopColor", "borderRightColor", "borderBottomColor", "borderLeftColor"],
+  borderRadius: ["borderTopLeftRadius", "borderTopRightRadius", "borderBottomRightRadius", "borderBottomLeftRadius"],
+} as const;
 
-export function boxParts(property: typeof boxShorthands[number], value: StyleValues[typeof property]) {
-  if (typeof value === "number") return layoutLonghands[property].map(() => value);
+export const styleLonghands = { ...layoutLonghands, ...borderLonghands };
+export const boxShorthands = ["margin", "padding", "inset", "overflow"] as const;
+export const sideShorthands = [...boxShorthands, "borderWidth", "borderStyle", "borderColor", "borderRadius"] as const;
+
+export function boxParts(property: typeof sideShorthands[number], value: StyleValues[typeof property]): (string | number)[] | undefined {
+  if (typeof value === "number") return styleLonghands[property].map(() => value);
   if (!value?.trim()) return;
   // Spaces inside functions (including var() fallbacks) belong to the same value.
   const tokens: string[] = [];
   const input = value.trim();
+  let axisSeparator = -1;
   let depth = 0;
   let start = 0;
   for (let index = 0; index < input.length; index++) {
     const character = input[index];
     if (character === "(") depth++;
     if (character === ")") depth--;
-    if (!depth && /\s/.test(character)) {
+    if (!depth && property === "borderRadius" && character === "/") {
+      if (axisSeparator >= 0) return;
+      axisSeparator = index;
+    } else if (!depth && /\s/.test(character)) {
       if (start < index) tokens.push(input.slice(start, index));
       start = index + 1;
     }
   }
+  if (axisSeparator >= 0) {
+    const horizontal = boxParts("borderRadius", input.slice(0, axisSeparator));
+    const vertical = boxParts("borderRadius", input.slice(axisSeparator + 1));
+    return horizontal && vertical ? horizontal.map((size, index) => `${size} ${vertical[index]}`) : undefined;
+  }
   tokens.push(input.slice(start));
-  if (tokens.length > layoutLonghands[property].length) return;
+  if (tokens.length > styleLonghands[property].length) return;
   const [top, right = top, bottom = top, left = right] = tokens;
   if (tokens.length === 1 && /^(?:var|env)\(/i.test(top)) return;
   return property === "overflow" ? [top, right] : [top, right, bottom, left];
@@ -40,8 +58,8 @@ export function boxParts(property: typeof boxShorthands[number], value: StyleVal
 
 export function resetBoxSides(styles: StyleDeclarations, properties: readonly (keyof StyleValues)[]) {
   let changed = false;
-  for (const shorthand of boxShorthands) {
-    const keys = layoutLonghands[shorthand];
+  for (const shorthand of sideShorthands) {
+    const keys = styleLonghands[shorthand];
     if (properties.includes(shorthand) || !keys.some(key => properties.includes(key))) continue;
     const values = boxParts(shorthand, styles[shorthand]);
     if (!values) continue;
@@ -54,9 +72,9 @@ export function resetBoxSides(styles: StyleDeclarations, properties: readonly (k
   return changed;
 }
 
-export function clearLayoutLonghands(styles: StyleDeclarations, updates: StyleDeclarations) {
-  for (const [property, longhands] of Object.entries(layoutLonghands)) {
-    if (updates[property as keyof typeof layoutLonghands] !== undefined) {
+export function clearStyleLonghands(styles: StyleDeclarations, updates: StyleDeclarations) {
+  for (const [property, longhands] of Object.entries(styleLonghands)) {
+    if (updates[property as keyof typeof styleLonghands] !== undefined) {
       for (const key of longhands) delete styles[key];
     }
   }

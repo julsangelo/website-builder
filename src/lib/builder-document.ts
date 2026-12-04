@@ -1,4 +1,4 @@
-import { clearLayoutLonghands, resetBoxSides } from "./builder-layout.ts";
+import { clearStyleLonghands, resetBoxSides } from "./builder-layout.ts";
 import {
   conditionsKey, validConditions, validKeyframes, validOrderedValue,
   type KeyframeDefinition, type RuleConditions, type StyleDeclarations, type StyleRule,
@@ -32,6 +32,7 @@ export type NodeContent = {
 export type EditorNode = {
   childIds: string[];
   content: NodeContent;
+  hiddenAt?: Partial<Record<Breakpoint, true>>;
   id: string;
   metadata?: Record<string, string | number | boolean>;
   parentId: string | null;
@@ -81,6 +82,7 @@ export type DocumentOperation =
   | { type: "node.resetStyle"; pageId: string; nodeId: string; breakpoint: Breakpoint; when?: RuleConditions; property: keyof StyleDeclarations | readonly (keyof StyleDeclarations)[] }
   | { type: "node.setKeyframes"; pageId: string; nodeId: string; name: string; stops: KeyframeDefinition["stops"] | null }
   | { type: "node.setVisibility"; pageId: string; nodeId: string; visible: boolean }
+  | { type: "node.setBreakpointHidden"; pageId: string; nodeId: string; breakpoint: Breakpoint; hidden: boolean }
   | { type: "node.delete"; pageId: string; nodeId: string };
 
 type MoveOperation = Extract<DocumentOperation, { type: "node.move" }>;
@@ -308,7 +310,7 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
         if (!split && !properties.some((key) => Object.hasOwn(current, key))) return document;
         for (const key of properties) delete next[key];
       } else {
-        clearLayoutLonghands(next, operation.styles);
+        clearStyleLonghands(next, operation.styles);
         const changes = Object.entries(operation.styles).filter(([key, value]) =>
           value !== undefined && !sameValue(next[key as keyof StyleDeclarations], value));
         if (changes.some(([key, value]) => Array.isArray(value) && !validOrderedValue(key, value))) throw new Error("Invalid ordered style");
@@ -349,6 +351,19 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
       const node = page.nodes[operation.nodeId];
       if (!Object.hasOwn(page.nodes, operation.nodeId)) throw new Error(`Node ${operation.nodeId} was not found`);
       return updatePage(document, page.id, (current) => ({ ...current, nodes: { ...current.nodes, [node.id]: { ...node, visible: operation.visible } } }));
+    }
+    case "node.setBreakpointHidden": {
+      const { nodeId, breakpoint, hidden } = operation;
+      if (!Object.hasOwn(page.nodes, nodeId)) throw new Error(`Node ${nodeId} was not found`);
+      const node = page.nodes[nodeId];
+      if (Boolean(node.hiddenAt?.[breakpoint]) === hidden) return document;
+      const hiddenAt = { ...node.hiddenAt };
+      if (hidden) hiddenAt[breakpoint] = true;
+      else delete hiddenAt[breakpoint];
+      return updatePage(document, page.id, current => ({
+        ...current,
+        nodes: { ...current.nodes, [nodeId]: { ...node, hiddenAt: Object.keys(hiddenAt).length ? hiddenAt : undefined } },
+      }));
     }
     case "node.delete": {
       const node = page.nodes[operation.nodeId];

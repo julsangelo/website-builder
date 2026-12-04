@@ -1,5 +1,5 @@
 import type { EditorNode, StyleValues } from "@/lib/builder-document";
-import { boxParts, boxShorthands, combinedGap, gridLines, layoutLonghands } from "@/lib/builder-layout";
+import { boxParts, combinedGap, gridLines, layoutLonghands, sideShorthands, styleLonghands } from "@/lib/builder-layout";
 import { itemLayout, type containerLayout } from "./layout-context";
 import { normalizeBackgroundImage } from "@/lib/builder-fills";
 import { ownsText } from "./typography-inspector";
@@ -22,11 +22,11 @@ const innerSurfaceTypes = new Set(["card", "quote", "stat", "form", "navigation"
 // also the direct layout item, so its children continue to participate in flow.
 export function previewStyles(node: EditorNode, resolved: StyleValues, parentLayout?: ReturnType<typeof containerLayout>) {
   const { objectFit, objectPosition, ...declarations } = resolved;
-  for (const shorthand of boxShorthands) {
+  for (const shorthand of sideShorthands) {
     const values = boxParts(shorthand, resolved[shorthand]);
     if (!values) continue;
     delete declarations[shorthand];
-    layoutLonghands[shorthand].forEach((key, index) => {
+    styleLonghands[shorthand].forEach((key, index) => {
       Object.assign(declarations, { [key]: resolved[key] ?? values[index] });
     });
   }
@@ -80,6 +80,7 @@ export function previewStyles(node: EditorNode, resolved: StyleValues, parentLay
   }
   if (surface.animationName) surface.animationName = previewAnimationName(node, surface.animationName);
   if (inner) {
+    if (surface.visibility !== undefined) item.visibility = surface.visibility;
     if (item.height !== undefined) surface.height = "100%";
     if (item.width !== undefined) surface.width = "100%";
     if (item.boxSizing !== undefined) surface.boxSizing = item.boxSizing;

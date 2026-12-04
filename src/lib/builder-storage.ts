@@ -81,6 +81,8 @@ function isNode(value: unknown): value is EditorNode {
     && (value.parentId === null || isId(value.parentId))
     && Array.isArray(value.childIds) && value.childIds.every(isId)
     && typeof value.visible === "boolean"
+    && (value.hiddenAt === undefined || isRecord(value.hiddenAt)
+      && Object.entries(value.hiddenAt).every(([device, hidden]) => ["base", "tablet", "mobile"].includes(device) && hidden === true))
     && isRecord(value.content) && Object.values(value.content).every(isString)
     && optionalRecord(value.metadata, isScalar)
     && isRecord(value.styles) && declarations(value.styles.base)

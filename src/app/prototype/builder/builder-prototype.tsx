@@ -1443,7 +1443,7 @@ const presetContainerClasses: Record<string, string> = {
 function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove; parentLayout?: ReturnType<typeof containerLayout> }) {
   const environment = useStyleEnvironment(node.id);
   const page = actions.page;
-  if (!node.visible || !page) return null;
+  if (!node.visible || node.hiddenAt?.[breakpoint] || !page) return null;
   const { content, metadata } = node;
   const appearance = typeof metadata?.appearance === "string" ? metadata.appearance : "";
   const style = resolveStyles(node, breakpoint, environment);
@@ -1481,7 +1481,7 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
       style={node.type === "button" ? surfaceStyle : undefined}>{preview}</span> : preview;
   };
   const frame = (className: string, body?: ReactNode, nested: ReactNode = children) => (
-    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible)} hasButton={hasButton} move={move} node={node} style={itemStyle}>
+    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible && !page.nodes[id].hiddenAt?.[breakpoint])} hasButton={hasButton} move={move} node={node} style={itemStyle}>
       {node.keyframes?.length ? <PreviewKeyframes node={node} /> : null}
       {body}
       {nested}
@@ -1529,7 +1529,7 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
     case "split-content":
       return frame("min-h-80 min-w-0 " + (breakpoint === "base" ? "p-14" : "p-9"));
     case "preset-question": {
-      const triggerIndex = node.childIds.findIndex((id) => page.nodes[id].metadata?.disclosureTrigger === true && page.nodes[id].visible);
+      const triggerIndex = node.childIds.findIndex((id) => page.nodes[id].metadata?.disclosureTrigger === true && page.nodes[id].visible && !page.nodes[id].hiddenAt?.[breakpoint]);
       if (triggerIndex === -1) return frame("py-2 text-zinc-900");
       return frame("py-2 text-zinc-900", (
         <details open={metadata?.open === true}>
@@ -1581,10 +1581,13 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
     }
     case "button":
       return frame("inline-flex max-w-full", text("buttonLabel", "span", buttonVariants({ className: "inline-block h-auto min-h-8 w-full content-center bg-zinc-900 px-5 text-center text-sm text-white hover:bg-zinc-800" })));
-    case "divider":
-      return frame("py-5", <Separator data-style-surface="" style={surfaceStyle} />);
+    case "divider": {
+      const hasBorder = Object.keys(surfaceStyle).some(property => /^border(?:Top|Right|Bottom|Left)?(?:Width|Style)?$/.test(property));
+      return frame("py-5", <Separator className={hasBorder ? "data-horizontal:h-auto" : undefined}
+        data-style-surface="" style={hasBorder ? { backgroundColor: "transparent", ...surfaceStyle } : surfaceStyle} />);
+    }
     case "card":
-      return frame("bg-zinc-50 p-6", <Card className={`border border-zinc-200 bg-white shadow-none ${surfaceStyle.borderWidth !== undefined || surfaceStyle.borderStyle !== undefined ? "ring-0" : ""}`} data-style-surface="" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardFooter>{text("buttonLabel", "span", buttonVariants({ size: "sm", variant: "outline" }))}</CardFooter></Card>);
+      return frame("bg-zinc-50 p-6", <Card className={`border border-zinc-200 bg-white shadow-none ${Object.keys(surfaceStyle).some(property => /^border.*(?:Width|Style)$/.test(property)) ? "ring-0" : ""}`} data-style-surface="" style={surfaceStyle}><CardHeader><CardTitle>{text("title", "span", "block")}</CardTitle><CardDescription>{text("body", "span", "block")}</CardDescription></CardHeader><CardFooter>{text("buttonLabel", "span", buttonVariants({ size: "sm", variant: "outline" }))}</CardFooter></Card>);
     case "quote":
       return frame("bg-zinc-50 p-8", <Card className="border border-zinc-200 bg-white shadow-none" data-style-surface="" style={surfaceStyle}><CardContent className="p-8">{text("body", "p", "text-2xl leading-tight tracking-[-0.03em] text-zinc-900")}{text("title", "p", "mt-5 text-sm text-zinc-500")}</CardContent></Card>);
     case "stat":
@@ -1624,7 +1627,7 @@ function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: Edi
   const breakpoint = breakpointForWidth(viewport.width);
   const hasVisibleContent = page?.rootIds.some((id) => {
     const node = page.nodes[id];
-    return node.visible && resolveStyles(node, breakpoint, environments.get(id)).display !== "none";
+    return node.visible && !node.hiddenAt?.[breakpoint] && resolveStyles(node, breakpoint, environments.get(id)).display !== "none";
   });
 
   return (
@@ -1735,13 +1738,16 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
   const navigation = useStyleNavigation(query, setQuery);
   const hasSettings = node?.type === "heading" || node?.type === "input";
   const hiddenNode = page && node ? ancestorNodes(page, node).reverse().find(
-    (ancestor) => !ancestor.visible || resolveStyles(ancestor, breakpoint, environments.get(ancestor.id)).display === "none",
+    (ancestor) => !ancestor.visible || ancestor.hiddenAt?.[breakpoint] || resolveStyles(ancestor, breakpoint, environments.get(ancestor.id)).display === "none",
   ) : undefined;
   const layerName = node ? nodeDetails(node).label : "";
   const device = canvasViewportPresets[breakpoint === "base" ? "desktop" : breakpoint].label;
   const selectionKey = page && node ? page.id + ":" + node.id : undefined;
   const text = node && ownsText(node) && <TypographyInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
-  const appearance = node && <AppearanceInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
+  const appearance = node && <AppearanceInspector breakpoint={breakpoint} device={device} node={node}
+    onChange={changeStyle} onReset={resetStyle} onBreakpointHidden={(hidden) => {
+      if (page) actions.edit({ type: "node.setBreakpointHidden", pageId: page.id, nodeId: node.id, breakpoint, hidden });
+    }} />;
   const textFirst = node?.type === "heading" || node?.type === "text";
 
   function changeStyle(styles: StyleDeclarations) {

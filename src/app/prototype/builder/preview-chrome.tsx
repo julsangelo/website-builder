@@ -28,7 +28,7 @@ export function PreviewChrome({ anchor, id, selected, onHost, children }: {
       const origin = root!.getBoundingClientRect();
       const scale = origin.width / root!.offsetWidth;
       const rect = anchor.getBoundingClientRect();
-      const geometry = scale && rect.width && rect.height
+      const geometry = scale && rect.width && rect.height && getComputedStyle(anchor).visibility === "visible"
         ? `display:block;left:${(rect.left - origin.left) / scale}px;top:${(rect.top - origin.top) / scale}px;width:${rect.width / scale}px;height:${rect.height / scale}px`
         : "display:none";
       if (geometry !== previous) { box.style.cssText = geometry; previous = geometry; }
