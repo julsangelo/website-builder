@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react";
+import { clearLayoutLonghands, gapAxis, gridLines } from "./builder-layout.ts";
 import type { Breakpoint, EditorNode } from "./builder-document.ts";
 
 export type StyleValues = CSSProperties & Partial<Record<`--${string}`, string | number>>;
@@ -90,7 +91,7 @@ function cssValues(styles: StyleDeclarations): StyleValues {
 
 const containerStyleDefaults: Record<string, StyleValues> = {
   "split-content": { justifyContent: "center" },
-  "preset-card": { display: "grid", gap: "0.75rem" },
+  "preset-card": { display: "grid", gap: "0.75rem", alignContent: "start" },
   "preset-footer-navigation": { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between", gap: "1rem" },
   "preset-form": { display: "grid", gap: "0.75rem" },
   "preset-links": { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "1rem" },
@@ -106,7 +107,9 @@ function styleLayers(node: EditorNode, breakpoint: Breakpoint, env: StyleEnviron
     ? { display: "flex", flexWrap: "wrap", alignItems: "center", justifyContent: "space-between" } as const
     : typeof appearance === "string" && Object.hasOwn(containerStyleDefaults, appearance)
       ? containerStyleDefaults[appearance] : {};
-  const layers: Layer[] = [{ source: "default", styles: defaults }];
+  const frameDefaults: StyleValues = node.type === "image" ? { display: "flex", flexDirection: "column" }
+    : node.type === "button" && appearance !== "preset-button" ? { display: "inline-flex" } : {};
+  const layers: Layer[] = [{ source: "default", styles: { ...frameDefaults, ...defaults } }];
   for (const source of ["base", "tablet", "mobile"] as const) {
     const plain = node.styles[source];
     if (plain) layers.push({ source, styles: cssValues(plain) });
@@ -120,7 +123,12 @@ function styleLayers(node: EditorNode, breakpoint: Breakpoint, env: StyleEnviron
 }
 
 export function resolveStyles(node: EditorNode, breakpoint: Breakpoint, env: StyleEnvironment = {}): StyleValues {
-  return Object.assign({}, ...styleLayers(node, breakpoint, env).map(layer => layer.styles));
+  const result: StyleValues = {};
+  for (const { styles } of styleLayers(node, breakpoint, env)) {
+    clearLayoutLonghands(result, styles);
+    Object.assign(result, styles);
+  }
+  return result;
 }
 
 export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, property: keyof StyleValues,
@@ -130,6 +138,20 @@ export function resolveStyleProperty(node: EditorNode, breakpoint: Breakpoint, p
   let fallback = current;
   let local = false;
   for (const layer of styleLayers(node, breakpoint, env)) {
+    let shorthandValue;
+    if ((property === "rowGap" || property === "columnGap") && layer.styles.gap !== undefined) {
+      shorthandValue = gapAxis(layer.styles.gap, property);
+    }
+    if ((property === "gridRow" || property === "gridColumn") && layer.styles.gridArea !== undefined) {
+      const lines = gridLines({ gridArea: layer.styles.gridArea });
+      const start = lines[`${property}Start`];
+      const end = lines[`${property}End`];
+      shorthandValue = start === end ? String(start) : `${start} / ${end}`;
+    }
+    if (shorthandValue !== undefined) {
+      current = { source: layer.source, ...(layer.when && { when: layer.when }), value: shorthandValue };
+      fallback = current;
+    }
     if (!Object.hasOwn(layer.styles, property)) continue;
     current = { source: layer.source, ...(layer.when && { when: layer.when }), value: layer.styles[property] };
     if (layer.source === breakpoint && conditionsKey(layer.when) === conditionsKey(editing)) local = true;

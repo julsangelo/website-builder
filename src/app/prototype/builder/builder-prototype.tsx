@@ -109,6 +109,7 @@ import { PreviewKeyframes } from "./preview-keyframes";
 import { useStyleNavigation } from "./style-navigation";
 import { AppearanceInspector } from "./appearance-inspector";
 import { LayoutInspector } from "./layout-inspector";
+import { containerLayout } from "./layout-context";
 import { ButtonLinkControl, PreviewText } from "./preview-content";
 import { defaultImageFit, PreviewImage, type ImageEdit } from "./preview-image";
 import { ownsText, TypographyInspector } from "./typography-inspector";
@@ -1437,17 +1438,19 @@ const presetContainerClasses: Record<string, string> = {
   "preset-stat": "rounded-lg bg-white p-7 text-center text-zinc-900 [&_:is(h1,h2,h3,h4,h5,h6)]:text-5xl",
 };
 
-function PreviewNode({ actions, node, breakpoint, move }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove }) {
+function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove; parentLayout?: ReturnType<typeof containerLayout> }) {
   const environment = useStyleEnvironment(node.id);
   const page = actions.page;
   if (!node.visible || !page) return null;
   const { content, metadata } = node;
   const appearance = typeof metadata?.appearance === "string" ? metadata.appearance : "";
+  const style = resolveStyles(node, breakpoint, environment);
+  const layout = containerLayout(node, style);
   const children = node.childIds.map((id) => (
-    <PreviewNode actions={actions} breakpoint={breakpoint} key={id} move={move} node={page.nodes[id]} />
+    <PreviewNode actions={actions} breakpoint={breakpoint} key={id} move={move} node={page.nodes[id]} parentLayout={layout} />
   ));
   const { itemStyle, surfaceStyle, textStyle, objectFit, objectPosition } =
-    previewStyles(node, resolveStyles(node, breakpoint, environment));
+    previewStyles(node, style, parentLayout);
   const hasButton = node.type === "button" || node.type === "card" || node.type === "form" || node.type === "navigation";
   const updateContent = (content: NodeContent) => actions.updateBlockContent(node.id, content);
   const text = (
@@ -1730,6 +1733,7 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
         <TabsContent className="min-h-0 min-w-0 flex-col not-data-hidden:flex focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500" value="style"
           onFocusCapture={(event) => { gesture.current = event.target instanceof HTMLInputElement ? Symbol() : undefined; }}
           onBlurCapture={() => { gesture.current = undefined; }}
+          onChangeCapture={event => { if (event.target instanceof HTMLSelectElement) gesture.current = undefined; }}
           onPointerDownCapture={(event) => {
             if (event.target instanceof HTMLInputElement && event.target.type === "range") gesture.current = Symbol();
           }}

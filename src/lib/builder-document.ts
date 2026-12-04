@@ -1,3 +1,4 @@
+import { clearLayoutLonghands } from "./builder-layout.ts";
 import {
   conditionsKey, validConditions, validKeyframes, validOrderedValue,
   type KeyframeDefinition, type RuleConditions, type StyleDeclarations, type StyleRule,
@@ -306,10 +307,11 @@ export function applyDocumentOperation(document: SiteDocument, operation: Docume
         if (!properties.some((key) => Object.hasOwn(current, key))) return document;
         for (const key of properties) delete next[key];
       } else {
+        clearLayoutLonghands(next, operation.styles);
         const changes = Object.entries(operation.styles).filter(([key, value]) =>
-          value !== undefined && !sameValue(current[key as keyof StyleDeclarations], value));
+          value !== undefined && !sameValue(next[key as keyof StyleDeclarations], value));
         if (changes.some(([key, value]) => Array.isArray(value) && !validOrderedValue(key, value))) throw new Error("Invalid ordered style");
-        if (!changes.length) return document;
+        if (!changes.length && Object.keys(current).length === Object.keys(next).length) return document;
         Object.assign(next, Object.fromEntries(changes));
       }
       let updated: EditorNode;

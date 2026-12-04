@@ -50,6 +50,29 @@ test("property sources follow the renderer cascade and preserve explicit values 
   }
 });
 
+test("gap and placement shorthands replace only the longhands in their editing scope", () => {
+  const document = insertPreset("hero");
+  const page = document.pages[0];
+  const node = page.nodes[page.nodes[page.rootIds[0]].childIds[0]];
+  const target = { pageId: page.id, nodeId: node.id };
+  const desktop = applyDocumentOperation(document, { type: "node.updateStyle", ...target, breakpoint: "base",
+    styles: { gap: "1rem", rowGap: "8px", gridColumn: "2 / span 2" } });
+  const mobile = applyDocumentOperation(desktop, { type: "node.updateStyle", ...target, breakpoint: "mobile",
+    styles: { gap: "calc(1rem + 2px) 2rem", columnGap: "16px", gridRow: "2" } });
+  const placed = applyDocumentOperation(mobile, { type: "node.updateStyle", ...target, breakpoint: "mobile", styles: { gridArea: "header" } });
+  const child = placed.pages[0].nodes[node.id];
+  assert.deepEqual(child.styles.mobile, { gap: "calc(1rem + 2px) 2rem", columnGap: "16px", gridArea: "header" });
+  assert.equal(resolveStyles(child, "mobile").gridColumn, undefined);
+  assert.equal(resolveStyleProperty(child, "mobile", "gridColumn").current.value, "header");
+  assert.equal(resolveStyleProperty(child, "mobile", "rowGap").current.value, "calc(1rem + 2px)");
+  assert.equal(resolveStyleProperty(child, "mobile", "columnGap").resetTo?.value, "2rem");
+  const reset = applyDocumentOperation(placed, { type: "node.resetStyle", ...target, breakpoint: "mobile", property: ["gridArea", "columnGap"] });
+  const restored = reset.pages[0].nodes[node.id];
+  assert.equal(resolveStyles(restored, "mobile").gridColumn, "2 / span 2");
+  assert.equal(resolveStyleProperty(restored, "mobile", "columnGap").current.value, "2rem");
+  assert.deepEqual(restored.styles.base, desktop.pages[0].nodes[node.id].styles.base);
+});
+
 test("Hero and Content + media insert ordered, addressable subtrees atomically", () => {
   for (const [id, copyLabels] of [
     ["hero", ["Eyebrow", "Heading", "Description", "CTA button"]],

@@ -1,4 +1,6 @@
 import type { EditorNode, StyleValues } from "@/lib/builder-document";
+import { combinedGap, gridLines, layoutLonghands } from "@/lib/builder-layout";
+import { itemLayout, type containerLayout } from "./layout-context";
 import { normalizeBackgroundImage } from "./appearance-inspector";
 import { ownsText } from "./typography-inspector";
 import { previewAnimationName } from "./preview-keyframes";
@@ -18,8 +20,39 @@ const innerSurfaceTypes = new Set(["card", "quote", "stat", "form", "navigation"
 
 // The property determines its target. For a container the authored surface is
 // also the direct layout item, so its children continue to participate in flow.
-export function previewStyles(node: EditorNode, resolved: StyleValues) {
+export function previewStyles(node: EditorNode, resolved: StyleValues, parentLayout?: ReturnType<typeof containerLayout>) {
   const { objectFit, objectPosition, ...declarations } = resolved;
+  const layout = itemLayout(resolved, parentLayout);
+  if (layout !== "flex") {
+    delete declarations.flex;
+    delete declarations.flexGrow;
+    delete declarations.flexShrink;
+    delete declarations.flexBasis;
+    delete declarations.order;
+  }
+  if (layout !== "grid") {
+    delete declarations.gridArea;
+    for (const key of layoutLonghands.gridArea) delete declarations[key];
+    delete declarations.justifySelf;
+  } else if (
+    (declarations.gridArea !== undefined && layoutLonghands.gridArea.some(key => declarations[key] !== undefined)) ||
+    (declarations.gridRow !== undefined && layoutLonghands.gridRow.some(key => declarations[key] !== undefined)) ||
+    (declarations.gridColumn !== undefined && layoutLonghands.gridColumn.some(key => declarations[key] !== undefined))
+  ) {
+    // React updates inline styles individually. Use longhands so removing a shorthand
+    // during undo/reparenting cannot erase an unchanged line. Leave standalone
+    // shorthands intact, including variables which expand to multiple lines.
+    Object.assign(declarations, gridLines(resolved));
+    delete declarations.gridArea;
+    delete declarations.gridRow;
+    delete declarations.gridColumn;
+  }
+  if (!layout) delete declarations.alignSelf;
+  if (resolved.columnGap !== undefined || resolved.rowGap !== undefined) {
+    declarations.gap = combinedGap(resolved);
+    delete declarations.rowGap;
+    delete declarations.columnGap;
+  }
   const item: StyleValues = {};
   const surface: StyleValues = {};
   const text: StyleValues = {};

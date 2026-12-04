@@ -2,11 +2,14 @@ import { useContext } from "react";
 import { StyleEnvironments } from "./preview-conditions";
 import type { StyleEnvironment } from "@/lib/builder-styles";
 import { useId, useState, type ReactNode } from "react";
-import { Link2, Unlink2 } from "lucide-react";
+import { ChevronDown, Link2, Unlink2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { isContainer, resolveStyleProperty, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
+import { resolveStyleProperty, resolveStyles, type Breakpoint, type EditorNode, type PageDocument, type StyleValues } from "@/lib/builder-document";
+import { combinedGap, gapAxis, layoutLonghands } from "@/lib/builder-layout";
+import { canArrange, containerLayout, itemLayout } from "./layout-context";
+import { GridAreasField, gridAreaNames } from "./grid-areas-field";
 import { AdvancedControls, CssValueInput, InspectorChoices, InspectorField, InspectorNumber, StyleInspectorSection } from "./style-inspector-controls";
 
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-zinc-50 px-2 text-xs focus-visible:outline-ring";
@@ -128,8 +131,8 @@ function LengthField({ label, value, onChange, signed, stacked, placeholder = "D
   </div>;
 }
 
-function GapField({ id, value, onChange }: {
-  id: string; value: string | number | undefined; onChange: (value: string) => void;
+function GapField({ id, label = "Gap amount", value, onChange }: {
+  id: string; label?: string; value: string | number | undefined; onChange: (value: string) => void;
 }) {
   const match = typeof value === "string" ? value.trim().match(lengthPattern) : null;
   const pixelValue = typeof value === "number" || value === "0" ? String(value) : undefined;
@@ -143,7 +146,7 @@ function GapField({ id, value, onChange }: {
 
   return <div className="min-w-0 space-y-1">
     <div className="grid grid-cols-[minmax(0,1fr)_3.25rem] rounded-lg border border-input bg-zinc-50 focus-within:border-ring">
-      <Input id={id} aria-label="Gap amount" aria-invalid={activeDraft?.invalid || undefined}
+      <Input id={id} aria-label={label} aria-invalid={activeDraft?.invalid || undefined}
         aria-describedby={activeDraft?.invalid ? errorId : undefined}
         className="rounded-r-none border-0 text-xs md:text-xs"
         placeholder={custom ? "Custom" : "Automatic"} spellCheck={false}
@@ -167,7 +170,7 @@ function GapField({ id, value, onChange }: {
           setDraft(input[2] ? null : { source, text, invalid: false });
           if (source !== value) onChange(next);
         }} />
-      <select aria-label="Gap amount unit"
+      <select aria-label={label + " unit"}
         className="min-w-0 rounded-r-lg border-l border-input bg-transparent px-1.5 text-xs focus-visible:outline-ring"
         value={unit} onChange={(event) => {
           setDraft(null);
@@ -269,12 +272,18 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const id = useId();
   const environments = useContext(StyleEnvironments);
   const style = resolveStyles(node, breakpoint, environments.get(node.id));
-  const gap = resolveStyleProperty(node, breakpoint, "gap", environments.get(node.id)).current;
   const display = style.display ?? "block";
-  const container = isContainer(node.type);
-  const arrangeable = container && node.metadata?.appearance !== "preset-question";
-  const flex = arrangeable && ["flex", "inline-flex"].includes(display);
-  const grid = arrangeable && ["grid", "inline-grid"].includes(display);
+  const arrangeable = canArrange(node);
+  const layout = containerLayout(node, style);
+  const flex = layout === "flex";
+  const grid = layout === "grid";
+  const parent = node.parentId ? page.nodes[node.parentId] : undefined;
+  const parentStyle = parent && resolveStyles(parent, breakpoint, environments.get(parent.id));
+  const item = itemLayout(style, parent && parentStyle && containerLayout(parent, parentStyle));
+  const selfAlignments = ["auto", "start", "center", "end", "stretch"];
+  const columnGap = style.columnGap ?? gapAxis(style.gap, "columnGap");
+  const rowGap = style.rowGap ?? gapAxis(style.gap, "rowGap");
+  const gap = combinedGap(style);
   const direction = style.flexDirection ?? "row";
   const mode = display === "flex" ? direction : display;
   const visible = display !== "none";
@@ -282,22 +291,27 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const columns = !style.gridTemplateColumns || style.gridTemplateColumns === "none" ? 1 : Math.min(Number(count) || 2, 3);
   const arrangement = grid ? "grid" : direction.startsWith("column") ? "column" : "row";
   const field = (properties: Property[], label: string, body: ReactNode, fieldId?: string) =>
-    <InspectorField inline={properties.length === 1 && properties[0] === "gap"} key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
+    <InspectorField inline={!!fieldId} key={label} id={fieldId} label={label} breakpoint={breakpoint} node={node}
       properties={properties} onReset={() => onReset(properties)}>{body}</InspectorField>;
   function raw(property: Property, label: string, hint: string, fallback?: string, common = false) {
     const fieldId = id + property;
-    const input = <CssValueInput id={fieldId} property={property} hint={hint} pixelUnits={property !== "zIndex"}
-      value={style[property] ?? fallback} onChange={(value) => onChange({ [property]: value })} />;
+    const unitless = ["zIndex", "order", "flexGrow", "flexShrink", "gridRow", "gridColumn"].includes(property);
+    const value = property === "gridRow" || property === "gridColumn"
+      ? resolveStyleProperty(node, breakpoint, property, environments.get(node.id)).current.value
+      : property === "gap" ? gap : style[property];
+    const input = <CssValueInput id={fieldId} property={property} hint={hint} pixelUnits={!unitless}
+      normalize={property === "order" ? input => /^[+-]?\d+$/.test(input) ? input : undefined : undefined}
+      value={value ?? fallback} onChange={(value) => onChange({ [property]: value })} />;
     return common ? <div key={property} data-style-field={"Exact " + label.toLowerCase()} data-properties={property}><label className="text-[11px] text-zinc-600" htmlFor={fieldId}>{label}</label>{input}</div>
       : field([property], label, input, fieldId);
   }
-  function select(property: Property, label: string, fallback: string, options: string[]) {
-    const value = String(style[property] ?? fallback);
-    return field([property], label, <select className={selectClass} id={id + property} value={value}
+  function select(property: Property, label: string, fallback: string, options: string[], current = style[property]) {
+    const value = String(current ?? fallback);
+    return field([property], label, <div className="relative"><select className={selectClass + " appearance-none pr-6"} id={id + property} value={value}
       onChange={(event) => onChange({ [property]: event.target.value })}>
-      {!options.includes(value) && <option>{value}</option>}
+      {!options.includes(value) && <option disabled>{value}</option>}
       {options.map((option) => <option key={option}>{option}</option>)}
-    </select>, id + property);
+    </select><ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-3 -translate-y-1/2 text-zinc-500" /></div>, id + property);
   }
   function alignment(property: AlignmentProperty, horizontal: boolean) {
     const align = property === "alignItems";
@@ -365,21 +379,53 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
     {(flex || grid) && field(["gap"], "Gap",
       <div className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-1">
         <GapDiagram vertical={grid ? columns === 1 || style.gridAutoFlow?.startsWith("column") === true : arrangement === "column"} />
-        <GapField id={id + "gap-amount"} value={gap.value} onChange={(gap) => onChange({ gap })} />
+        <GapField id={id + "gap-amount"} value={gap} onChange={(gap) => onChange({ gap })} />
       </div>, id + "gap-amount")}
+    {item && <fieldset className="min-w-0 space-y-2 rounded-lg bg-zinc-50 p-2">
+      <legend className="px-1 text-xs font-semibold">{item === "flex" ? "Flex item" : "Grid item"}</legend>
+      {item === "flex" ? <>
+        {raw("flexGrow", "Grow", "Enter a nonnegative factor.", "0")}
+        {raw("flexShrink", "Shrink", "Enter a nonnegative factor.", "1")}
+        {raw("flexBasis", "Basis", "Enter auto, content, or a nonnegative size.", "auto")}
+        {select("alignSelf", "Align self", "auto", [...selfAlignments, "baseline"])}
+        {raw("order", "Order", "Enter a whole number.", "0")}
+      </> : <>
+        {raw("gridColumn", "Column", "Enter a grid line or range such as 2 / span 2.", "auto")}
+        {raw("gridRow", "Row", "Enter a grid line or range such as 1 / span 1.", "auto")}
+        {select("gridArea", "Area", "auto", ["auto", ...gridAreaNames(parentStyle?.gridTemplateAreas)],
+          layoutLonghands.gridArea.some(key => style[key] !== undefined) ? "Explicit lines" : style.gridArea)}
+        {select("justifySelf", "Justify self", "auto", selfAlignments)}
+        {select("alignSelf", "Align self", "auto", selfAlignments)}
+      </>}
+    </fieldset>}
     {visible && display !== "contents" && display !== "inline" && <>{size("width", "Width")}{size("height", "Height")}</>}
     {visible && <AdvancedControls>
-      {flex && select("flexDirection", "Direction", "row", ["row", "column", "row-reverse", "column-reverse"])}
-      {flex && select("flexWrap", "Wrap", "nowrap", ["nowrap", "wrap", "wrap-reverse"])}
-      {(flex || grid) && <>
-        {select("alignItems", "Align items", "normal", ["normal", "start", "center", "end", "stretch", "baseline"])}
+      {layout && <fieldset className="min-w-0 space-y-2 rounded-lg border border-zinc-200 p-2">
+        <legend className="px-1 text-xs font-semibold">{flex ? "Flex layout" : "Grid layout"}</legend>
+        {flex && select("flexDirection", "Direction", "row", ["row", "column", "row-reverse", "column-reverse"])}
+        {flex && select("flexWrap", "Wrap", "nowrap", ["nowrap", "wrap", "wrap-reverse"])}
         {select("justifyContent", "Justify content", "normal", ["normal", "start", "center", "end", "space-between", "space-around", "space-evenly", ...(grid ? ["stretch"] : [])])}
-        {raw("gap", "Gap", "Enter a spacing value such as 12px or 1rem.", "normal", true)}
-      </>}
-      {grid && <>
-        {raw("gridTemplateColumns", "Grid columns", "Enter column sizes such as 1fr 2fr.", "none", true)}
-        {raw("gridTemplateRows", "Grid rows", "Enter row sizes such as 80px auto.", "none")}
-      </>}
+        {select("alignItems", "Align items", "normal", ["normal", "start", "center", "end", "stretch", "baseline"])}
+        {flex && (style.flexWrap === "wrap" || style.flexWrap === "wrap-reverse") && select("alignContent", "Align content", "normal",
+          ["normal", "start", "center", "end", "stretch", "space-between", "space-around", "space-evenly"])}
+        {grid && <>
+          {raw("gridTemplateColumns", "Grid columns", "Enter column sizes such as 1fr 2fr.", "none", true)}
+          {raw("gridTemplateRows", "Grid rows", "Enter row sizes such as 80px auto.", "none")}
+          {raw("gridAutoColumns", "Auto columns", "Enter implicit column sizes such as 80px.", "auto")}
+          {raw("gridAutoRows", "Auto rows", "Enter implicit row sizes such as minmax(80px, auto).", "auto")}
+          {select("gridAutoFlow", "Auto flow", "row", ["row", "column", "row dense", "column dense"])}
+          {field(["gridTemplateAreas"], "Areas", <GridAreasField key={style.gridTemplateAreas}
+            id={id + "areas"} value={style.gridTemplateAreas} onChange={gridTemplateAreas => onChange({ gridTemplateAreas })} />, id + "areas")}
+          {select("justifyItems", "Justify items", "normal", ["normal", "start", "center", "end", "stretch"])}
+        </>}
+        {(["columnGap", "rowGap"] as const).map(property => {
+          const column = property === "columnGap";
+          const label = grid ? (column ? "Gap X" : "Gap Y") : (column ? "Column gap" : "Row gap");
+          return field([property], label, <GapField id={id + property} label={label} value={column ? columnGap : rowGap}
+            onChange={value => onChange({ [property]: value })} />, id + property);
+        })}
+        {raw("gap", "Gap", "Enter one or two spacing values such as 12px or 1rem 2rem.", "normal", true)}
+      </fieldset>}
       {visible && <>
         {raw("width", "Width", "Enter a size such as 320px or 50%.", undefined, true)}
         {raw("height", "Height", "Enter a size such as 320px or 50%.", undefined, true)}

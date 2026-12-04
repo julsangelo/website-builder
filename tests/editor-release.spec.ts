@@ -83,6 +83,190 @@ async function dragOver(page: Page, source: Locator, target: Locator, targetFrac
 
 const viewports = ["Desktop", "Tablet", "Mobile"] as const;
 
+test("a wrapping Box becomes a named Grid and retains child placement across moves and breakpoints", async ({ page, context }) => {
+  const { studio } = fixture([]);
+  const box = createBlock("layout-box", "box");
+  box.metadata = { label: "Layout box", appearance: "preset-card" };
+  box.styles.base = { width: "210px", height: "160px", padding: 0, borderWidth: 0, gap: "2rem" };
+  const flex = createBlock("flex-parent", "stack");
+  flex.metadata = { label: "Other parent", appearance: "preset-links" };
+  const nativeGrid = createBlock("native-grid", "grid");
+  nativeGrid.metadata = { label: "Native grid" };
+  const children = ["One", "Two", "Three"].map(label => {
+    const child = createBlock(label, "button", { buttonLabel: label });
+    child.metadata = { label };
+    child.parentId = box.id;
+    child.styles.base = { width: "90px", height: "32px" };
+    return child;
+  });
+  box.childIds = children.map(child => child.id);
+  studio.rootIds = [box.id, flex.id, nativeGrid.id];
+  for (const node of [box, flex, nativeGrid, ...children]) studio.nodes[node.id] = node;
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const select = (name: string) => panel.getByRole("combobox", { name, exact: true });
+  const input = (name: string) => field(panel, name);
+  const frame = preview(page, box.id);
+  const child = preview(page, "Three");
+  const choose = (id: string) => button(row(page, id), String(studio.nodes[id].metadata!.label)).click();
+  const gridFields = () => panel.getByRole("group", { name: "Grid layout", exact: true }).locator("[data-properties]")
+    .evaluateAll(fields => fields.map(el => el.getAttribute("data-properties")));
+  const childOrder = async () => {
+    expect(await frame.locator(":scope > [data-node-id]").evaluateAll(items => items.map(el => el.getAttribute("data-node-id")))).toEqual(box.childIds);
+    expect((await stored(page)).document.pages[0].nodes[box.id].childIds).toEqual(box.childIds);
+    expect(await page.locator("[data-layer-node-id]").evaluateAll(items => items.map(el => el.getAttribute("data-layer-node-id"))
+      .filter(id => ["One", "Two", "Three"].includes(id!)))).toEqual(box.childIds);
+  };
+  const moveChild = async (target: string) => {
+    await button(row(page, "Three"), "Move Three").click();
+    const dialog = page.getByRole("dialog", { name: "Move Three" });
+    await dialog.getByLabel("Destination layer").selectOption(target);
+    await dialog.getByLabel("Position").selectOption("inside");
+    await button(dialog, "Move layer").click();
+    await expect(preview(page, target).locator(':scope > [data-node-id="Three"]')).toHaveCount(1);
+  };
+
+  await choose(nativeGrid.id);
+  await openAdvanced(page);
+  const nativeFields = await gridFields();
+  await choose(box.id);
+  await expect(panel.getByRole("group", { name: "Grid item", exact: true })).toHaveCount(0);
+  await select("Display").selectOption("flex");
+  await openAdvanced(page);
+  await select("Direction").selectOption("row");
+  await expect(select("Align content")).toHaveCount(0);
+  await select("Wrap").selectOption("wrap");
+  await select("Justify content").selectOption("start");
+  await select("Align items").selectOption("start");
+  await select("Align content").selectOption("start");
+  await input("Row gap").fill("9px");
+  await expect(select("Column gap unit")).toHaveValue("rem");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.evaluate(() => navigator.clipboard.writeText("16px"));
+  await input("Column gap").press("Control+a");
+  await input("Column gap").press("Control+v");
+  await expect(select("Column gap unit")).toHaveValue("px");
+  await expect(frame).toHaveCSS("gap", "9px 16px");
+  await expect.poll(() => frame.evaluate(el => {
+    const [a, b, c] = Array.from(el.querySelectorAll(":scope > [data-node-id]"), node => node.getBoundingClientRect());
+    const scale = el.getBoundingClientRect().width / parseFloat(getComputedStyle(el).width);
+    return [Math.round((b.left - a.right) / scale), Math.round((c.top - a.bottom) / scale)];
+  })).toEqual([16, 9]);
+  await select("Align content").selectOption("end");
+  await expect.poll(() => frame.evaluate(el => {
+    const bounds = el.getBoundingClientRect();
+    const scale = bounds.width / parseFloat(getComputedStyle(el).width);
+    return Math.round((el.querySelector("[data-node-id]")!.getBoundingClientRect().top - bounds.top) / scale);
+  })).toBe(87);
+  await select("Align content").selectOption("start");
+
+  await choose("Three");
+  await input("Grow").fill("0.5");
+  await input("Shrink").fill("0");
+  await input("Basis").fill("72px");
+  await select("Align self").selectOption("center");
+  await input("Order").fill("-2");
+  await expect(child).toHaveCSS("flex-basis", "72px");
+  await expect(child).toHaveCSS("order", "-2");
+  await expect.poll(() => child.evaluate(el => el.getBoundingClientRect().left < el.parentElement!.firstElementChild!.getBoundingClientRect().left)).toBe(true);
+  await childOrder();
+  await choose(box.id);
+  await select("Display").selectOption("grid");
+  await openAdvanced(page);
+  expect(await gridFields()).toEqual(nativeFields);
+  await expect(select("Direction")).toHaveCount(0);
+  await input("Grid columns").fill("70px 100px");
+  await input("Grid rows").fill("44px");
+  await input("Auto columns").fill("40px");
+  await input("Auto rows").fill("54px");
+  await select("Auto flow").selectOption("row dense");
+  await select("Justify items").selectOption("start");
+  await input("Areas").fill("header header\nheader .");
+  await expect(input("Areas")).toHaveAttribute("aria-invalid", "true");
+  await input("Areas").fill("header header\n.");
+  await expect(input("Areas")).toHaveAttribute("aria-invalid", "true");
+  await input("Areas").fill(". header");
+  await input("Areas").press("Tab");
+  await expect(frame).toHaveCSS("grid-template-areas", '". header"');
+  await expect(input("Gap X")).toHaveValue("16");
+  await expect(input("Gap Y")).toHaveValue("9");
+  await select("Display").selectOption("block");
+  await expect(input("Areas")).toHaveCount(0);
+  await expect(input("Gap Y")).toHaveCount(0);
+  await select("Display").selectOption("grid");
+  await expect(frame).toHaveCSS("grid-template-areas", '". header"');
+
+  await choose("Three");
+  await select("Display").selectOption("grid");
+  await expect(input("Areas")).toHaveCount(0);
+  await select("Position").selectOption("absolute");
+  await expect(select("Area")).toHaveCount(0);
+  await button(page, "Undo").click();
+  await expect(input("Grow")).toHaveCount(0);
+  await expect(child).toHaveCSS("order", "0");
+  await input("Column").fill("3 / span 1");
+  await input("Row").fill("2");
+  await expect(child).toHaveCSS("grid-row-start", "2");
+  await expect(frame).toHaveCSS("grid-template-columns", "70px 100px 40px");
+  await expect(frame).toHaveCSS("grid-template-rows", "44px 54px");
+  await select("Area").selectOption("header");
+  await expect(child).toHaveCSS("grid-area", "header");
+  await button(page, "Undo").click();
+  await expect(child).toHaveCSS("grid-column", "3 / span 1");
+  await expect(child).toHaveCSS("grid-row-start", "2");
+  await button(page, "Redo").click();
+  await select("Justify self").selectOption("end");
+  await expect.poll(() => child.evaluate(el => {
+    const box = el.parentElement!.getBoundingClientRect();
+    const scale = box.width / parseFloat(getComputedStyle(el.parentElement!).width);
+    return Math.round((el.getBoundingClientRect().right - box.left) / scale);
+  })).toBe(186);
+  await childOrder();
+  await moveChild(flex.id);
+  await choose("Three");
+  await expect(input("Column")).toHaveCount(0);
+  await expect(input("Grow")).toHaveValue("0.5");
+  await expect(input("Shrink")).toHaveValue("0");
+  await expect(input("Basis")).toHaveValue("72px");
+  await expect(select("Align self")).toHaveValue("center");
+  await expect(child).toHaveCSS("order", "-2");
+  await moveChild(box.id);
+  await choose("Three");
+  await expect(select("Area")).toHaveValue("header");
+  await expect(child).toHaveCSS("justify-self", "end");
+  await childOrder();
+
+  await button(page, "Mobile viewport").click();
+  await choose(box.id);
+  await select("Display").selectOption("flex");
+  await openAdvanced(page);
+  await input("Row gap").fill("21px");
+  await expect(frame).toHaveCSS("gap", "21px 16px");
+  await button(page, "Undo").click();
+  await expect(frame).toHaveCSS("gap", "9px 16px");
+  await button(page, "Redo").click();
+  await expect(frame).toHaveCSS("gap", "21px 16px");
+  await restoreStyle(panel, "Row gap").click();
+  await expect(frame).toHaveCSS("gap", "9px 16px");
+  await button(page, "Undo").click();
+  await expect(frame).toHaveCSS("gap", "21px 16px");
+  await choose("Three");
+  await expect(input("Basis")).toHaveValue("72px");
+  await expect(select("Area")).toHaveCount(0);
+  expect((await stored(page)).document.pages[0].nodes[box.id].styles.mobile).toMatchObject({ display: "flex", rowGap: "21px" });
+  await page.reload();
+  await expect(savedStatus(page)).toBeVisible();
+  await button(page, "Mobile viewport").click();
+  await expect(button(page, "Mobile viewport")).toHaveAttribute("aria-pressed", "true");
+  await expect(frame).toHaveCSS("display", "flex");
+  await expect(frame).toHaveCSS("gap", "21px 16px");
+  await button(page, "Desktop viewport").click();
+  await expect(frame).toHaveCSS("gap", "9px 16px");
+  await expect(child).toHaveCSS("grid-area", "header");
+  await childOrder();
+  expect((await stored(page)).document.pages[0].nodes.One.styles).toEqual(children[0].styles);
+});
+
 for (const inspector of ["default", "minimum", "compact"] as const) {
   test(`Style walkthrough works in the ${inspector} inspector`, async ({ page }) => {
     const compact = inspector === "compact";

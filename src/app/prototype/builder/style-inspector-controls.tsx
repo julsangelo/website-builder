@@ -83,7 +83,7 @@ export function CssValueInput({ id, property, value: resolved, hint, onChange, n
 }
 
 const deviceNames = { base: "Desktop", tablet: "Tablet", mobile: "Mobile" };
-const unitlessProperties: readonly (keyof StyleValues)[] = ["fontWeight", "lineHeight", "opacity", "zIndex"];
+const unitlessProperties: readonly (keyof StyleValues)[] = ["fontWeight", "lineHeight", "opacity", "zIndex", "order", "flexGrow", "flexShrink", "gridRow", "gridColumn"];
 
 function formatStyleValue(property: keyof StyleValues, value: unknown) {
   if (typeof value === "number") return unitlessProperties.includes(property) ? String(value) : `${value} px`;
