@@ -1,5 +1,7 @@
 "use client";
 
+import type { StyleDeclarations } from "@/lib/builder-styles";
+
 import {
   type CSSProperties,
   type DragEvent,
@@ -1742,7 +1744,7 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
   const appearance = node && <AppearanceInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />;
   const textFirst = node?.type === "heading" || node?.type === "text";
 
-  function changeStyle(styles: Partial<StyleValues>) {
+  function changeStyle(styles: StyleDeclarations) {
     if (page && node) actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current);
   }
 

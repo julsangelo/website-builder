@@ -10,23 +10,27 @@ import { resolveStyleProperty, type Breakpoint, type EditorNode, type StyleValue
 
 export type StyleShortcut = "Type" | "Layout" | "Paint" | "Motion";
 
-export function StyleInspectorSection({ title, shortcut, children }: { title: string; shortcut: StyleShortcut; children: ReactNode }) {
+export function StyleInspectorSection({ title, shortcut, action, children }: {
+  title: string; shortcut: StyleShortcut; action?: ReactNode; children: ReactNode;
+}) {
   const [expanded, setExpanded] = useState(true);
   const id = useId();
 
   return (
     <section className="@container min-w-0 border-b border-zinc-200" data-style-section={title} data-shortcut={shortcut}>
-      <h2 className="sticky top-0 z-10 bg-white shadow-[0_1px_2px_rgba(24,24,27,0.08)]">
+      <h2 className="sticky top-0 z-10 flex bg-white shadow-[0_1px_2px_rgba(24,24,27,0.08)]">
         <Button
           aria-controls={id}
           aria-expanded={expanded}
-          className="h-9 w-full justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-50 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 aria-expanded:bg-white"
+          className="h-9 min-w-0 flex-1 justify-between rounded-none border-b border-zinc-100 bg-white px-4 text-xs font-semibold text-zinc-950 hover:bg-zinc-50 focus-visible:ring-0 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500 aria-expanded:bg-white"
           onClick={() => setExpanded((open) => !open)}
           variant="ghost"
         >
           {title}
           <ChevronDown aria-hidden="true" className={`size-3.5 text-zinc-500 ${expanded ? "" : "-rotate-90"}`} />
         </Button>
+        {action && <span className="grid shrink-0 place-items-center border-b border-zinc-100 pr-3"
+          onClickCapture={() => setExpanded(true)}>{action}</span>}
       </h2>
       <div className={title === "Typography"
         ? "grid grid-cols-2 gap-2 px-3 pb-3 pt-2 [&>*:not([data-compact-pair])]:col-span-2"
@@ -201,12 +205,13 @@ export function InspectorChoices({ label, options, value, onChange, diagramColum
   </div>;
 }
 
-export function InspectorNumber({ label, value, onChange, signed = false, count = false, max, placeholder, onStep }: {
+export function InspectorNumber({ label, value, onChange, signed = false, count = false, min, max, placeholder, onStep }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   signed?: boolean;
   count?: boolean;
+  min?: number;
   max?: number;
   placeholder?: string;
   onStep?: (direction: number) => void;
@@ -232,14 +237,14 @@ export function InspectorNumber({ label, value, onChange, signed = false, count 
         const text = event.target.value;
         const number = Number(text);
         const valid = /^-?(?:\d+\.?\d*|\.\d+)$/.test(text) && Number.isFinite(number)
-          && (signed || number >= 0) && (max === undefined || number <= max)
+          && number >= (min ?? (signed ? -Infinity : 0)) && (max === undefined || number <= max)
           && (!count || (Number.isSafeInteger(number) && number >= 1 && number <= 1000));
         const next = String(number);
         setDraft({ source: valid ? next : value, text, invalid: !valid });
         if (valid && next !== value) onChange(next);
       }} />
     {active?.invalid && <p id={id} className="mt-1 text-xs text-destructive">
-      {count ? "Enter a whole number from 1 to 1000." : max !== undefined ? `Enter a number from 0 to ${max}.` : signed ? "Enter a number." : "Enter zero or a positive number."}
+      {count ? "Enter a whole number from 1 to 1000." : max !== undefined ? `Enter a number from ${min ?? 0} to ${max}.` : signed ? "Enter a number." : "Enter zero or a positive number."}
     </p>}
   </div>;
 }

@@ -1,7 +1,7 @@
 import type { EditorNode, StyleValues } from "@/lib/builder-document";
 import { boxParts, boxShorthands, combinedGap, gridLines, layoutLonghands } from "@/lib/builder-layout";
 import { itemLayout, type containerLayout } from "./layout-context";
-import { normalizeBackgroundImage } from "./appearance-inspector";
+import { normalizeBackgroundImage } from "@/lib/builder-fills";
 import { ownsText } from "./typography-inspector";
 import { previewAnimationName } from "./preview-keyframes";
 

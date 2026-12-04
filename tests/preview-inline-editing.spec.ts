@@ -880,17 +880,26 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   await expect(page.getByRole("group", { name: "Image fit", exact: true })).toHaveCount(0);
 
   const fill = stylePanel(page).locator('section[data-style-section="Fills"]');
-  const addImage = fill.getByRole("button", { name: "Add image URL", exact: true });
+  const addFillButton = fill.getByRole("button", { name: "Add fill", exact: true });
+  const addFill = async (type: string) => {
+    await addFillButton.press("Enter");
+    await page.getByRole("menuitem", { name: type, exact: true }).click();
+  };
+  const layer = (name: string) => fill.getByRole("button", { name, exact: true });
+  const placeSolidBelowImage = async () => {
+    await addFill("Solid");
+    await layer("Move fill 1 down").click();
+  };
   const changeImage = fill.getByRole("button", { name: "Change image", exact: true });
   const imageUrl = fill.getByRole("textbox", { name: "Background image URL" });
-  await addImage.press("Enter");
+  await addFill("Image");
   await expect(imageUrl).toBeFocused();
   await expect(imageUrl).not.toHaveCSS("box-shadow", "none");
   await imageUrl.fill("/prototype/forma-project-1.png");
   await imageUrl.press("Enter");
-  await expect(changeImage).toBeFocused();
+  await expect(addFillButton).toBeFocused();
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
-  await expect(fill.locator("span[style*='background-image']")).toHaveCSS("background-image", /forma-project-1\.png/);
+  await expect(layer("Image fill 1").locator("span[style*='background-image']")).toHaveCSS("background-image", /forma-project-1\.png/);
   await changeImage.press("Enter");
   await expect(imageUrl).toHaveValue("/prototype/forma-project-1.png");
   await imageUrl.fill("url(javascript:example)");
@@ -908,13 +917,13 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   await expect(changeImage).toBeFocused();
   await expect(imageUrl).toHaveCount(0);
 
-  await openAdvanced(page, "Fills");
-  await field("Exact fill color").fill("rgb(39 93 56 / 80%)");
+  await placeSolidBelowImage();
+  await field("Fill color").fill("rgb(39 93 56 / 80%)");
   await expect(section).toHaveCSS("background-color", "rgba(39, 93, 56, 0.8)");
-  await field("Exact fill color").fill("not-a-color");
-  await expect(field("Exact fill color")).toHaveAttribute("aria-invalid", "true");
-  await field("Exact fill color").press("Escape");
-  await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
+  await field("Fill color").fill("not-a-color");
+  await expect(field("Fill color")).toHaveAttribute("aria-invalid", "true");
+  await field("Fill color").press("Escape");
+  await expect(field("Fill color")).toHaveValue("rgb(39 93 56 / 80%)");
   const opacity = field("Opacity percentage");
   const slider = page.getByRole("slider", { name: "Opacity slider" });
   await opacity.fill("75");
@@ -974,10 +983,11 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   }).toBeLessThan(2);
 
   await page.getByRole("button", { name: "Tablet viewport" }).click();
-  await openAdvanced(page, "Fills");
-  await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
+  await layer("Solid fill 2").click();
+  await expect(field("Fill color")).toHaveValue("rgb(39 93 56 / 80%)");
   await openAdvanced(page, "Effects");
   await expect(field("Custom shadow")).toHaveValue("0 4px 12px rgb(0 0 0 / 30%)");
+  await layer("Image fill 1").click();
   await changeImage.click();
   await imageUrl.fill("/prototype/forma-project-2.png");
   await imageUrl.press("Enter");
@@ -986,10 +996,10 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   await page.getByRole("button", { name: "Redo", exact: true }).click();
   await expect(section).toHaveCSS("background-image", /forma-project-2\.png/);
-  await page.getByRole("button", { name: "Remove image", exact: true }).click();
-  await expect(addImage).toBeFocused();
+  await layer("Remove fill 1").click();
+  await expect(addFillButton).toBeFocused();
   await expect(section).toHaveCSS("background-image", "none");
-  await restoreStyle(page, "Fill image").click();
+  await restoreStyle(page, "Background fills").click();
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   await opacity.fill("60");
   await expect(section).toHaveCSS("opacity", "0.6");
@@ -1006,18 +1016,19 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
   await page.locator(`[data-layer-node-id="${sectionId}"]`).getByRole("button", { name: "Content + media", exact: true }).click();
   await expect(section).toHaveCSS("background-image", /forma-project-1\.png/);
   await expect(page.getByRole("group", { name: "Shadow", exact: true }).getByText("Custom shadow", { exact: true })).toBeVisible();
-  await openAdvanced(page, "Fills");
-  await expect(field("Exact fill color")).toHaveValue("rgb(39 93 56 / 80%)");
+  await layer("Solid fill 2").click();
+  await expect(field("Fill color")).toHaveValue("rgb(39 93 56 / 80%)");
   await openAdvanced(page, "Effects");
   await expect(field("Custom shadow")).toHaveValue("0 4px 12px rgb(0 0 0 / 30%)");
 
   await insert("Card");
   const card = node("Card").getByText("Card title", { exact: true }).locator("xpath=ancestor::div[@data-slot='card']");
-  await addImage.click();
+  await addFill("Image");
   await imageUrl.fill("/prototype/forma-project-3.png");
   await imageUrl.press("Enter");
   await expect(card).toHaveCSS("background-image", /forma-project-3\.png/);
-  await page.locator('input[type="color"]').and(page.getByLabel("Fill color")).fill("#f5eee0");
+  await placeSolidBelowImage();
+  await page.locator('input[type="color"]').and(page.getByLabel("Pick fill color")).fill("#f5eee0");
   await option("Border style").selectOption("dashed");
   await field("Border width in pixels").fill("4");
   await page.locator('input[type="color"]').and(page.getByLabel("Border color")).fill("#275d38");
@@ -1036,22 +1047,23 @@ test("Appearance styles the visible Section, Card, and Button surfaces and is av
 
   await insert("Button");
   const button = node("Button").locator(":scope > span");
-  await openAdvanced(page, "Fills");
-  await field("Exact fill color").fill("rebeccapurple");
+  await addFill("Solid");
+  await field("Fill color").fill("rebeccapurple");
   await field("Corner radius in pixels").fill("22");
   await expect(button).toHaveCSS("background-color", "rgb(102, 51, 153)");
   await expect(button).toHaveCSS("border-top-left-radius", "22px");
-  await page.getByRole("button", { name: "Transparent", exact: true }).click();
-  await expect(button).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  const alpha = field("Fill color alpha percentage");
+  await alpha.fill("0");
+  await expect(button).toHaveCSS("background-color", /\/ 0\)/);
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole("button", { name: "Open Inspector" }).click();
-  await expect(fill.getByRole("button", { name: "Transparent" })).toHaveAttribute("aria-pressed", "true");
-  await addImage.press("Enter");
+  await expect(alpha).toHaveValue("0");
+  await addFill("Image");
   await expect(imageUrl).toBeFocused();
   await expect.poll(() => scroll.evaluate((viewport) => viewport.scrollWidth - viewport.clientWidth)).toBe(0);
   await imageUrl.press("Escape");
-  await expect(addImage).toBeFocused();
+  await expect(addFillButton).toBeFocused();
 });
 
 test("Image appearance inherits across breakpoints and keeps edits and resets through reload and undo", async ({ page }) => {

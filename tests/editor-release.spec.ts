@@ -768,6 +768,142 @@ test("a saved Style page preserves custom values and records one undo step per g
   expect(await readCard()).toEqual(saved);
 });
 
+test("paint order, gradient stops, and Image crops change the rendered preview and survive history and reload", async ({ page }) => {
+  const { studio } = fixture([]);
+  const text = createBlock("painted-text", "text", { body: "Paint preview" });
+  text.styles.base = { width: "240px", height: "120px", padding: "12px" };
+  const image = createBlock("framed-image", "image");
+  image.styles.base = { width: "240px", height: "120px" };
+  studio.rootIds = [text.id, image.id];
+  studio.nodes = { [text.id]: text, [image.id]: image };
+  await page.route("**/paint-fixture.svg", route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="120"><path fill="#008000" d="M0 0h240v120H0z"/><path fill="#00ff00" d="M100 0h40v120h-40z"/></svg>',
+  }));
+  await page.route("**/crop-fixture.svg", route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="480"><path fill="#ff0000" d="M0 0h240v240H0z"/><path fill="#0000ff" d="M0 240h240v240H0z"/></svg>',
+  }));
+  await page.route("**/broken-paint.txt", route => route.fulfill({ contentType: "text/plain", body: "Invalid image data" }));
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const fills = panel.locator('[data-style-section="Fills"]');
+  const surface = preview(page, text.id);
+  const addFill = async (name: string) => {
+    await button(fills, "Add fill").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  const source = field(fills, "Background image URL");
+  const applySource = async (value: string) => {
+    await source.fill(value);
+    await source.press("Enter");
+  };
+  const rgbAt = async (target: Locator, x: number, y: number) => {
+    const screenshot = await target.screenshot({ scale: "css" });
+    return page.evaluate(async ({ png, x, y }) => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), character => character.charCodeAt(0))], { type: "image/png" }));
+      const canvas = new OffscreenCanvas(bitmap.width, bitmap.height);
+      const context = canvas.getContext("2d")!;
+      context.drawImage(bitmap, 0, 0);
+      return Array.from(context.getImageData(Math.floor(x * bitmap.width), Math.floor(y * bitmap.height), 1, 1).data.slice(0, 3));
+    }, { png: screenshot.toString("base64"), x, y });
+  };
+
+  await surface.press("Enter");
+  await expect(fills.getByText("No background fills")).toBeVisible();
+  await addFill("Image");
+  await applySource("/paint-fixture.svg");
+  await expect(surface).toHaveCSS("background-image", /paint-fixture\.svg/);
+  const choose = (name: string) => fills.getByRole("combobox", { name, exact: true });
+  await choose("Size / fit").selectOption("contain");
+  await choose("Position").selectOption("right bottom");
+  await choose("Repeat").selectOption("repeat-x");
+  await choose("Attachment").selectOption("local");
+  await expect(surface).toHaveCSS("background-size", "contain");
+  await expect(surface).toHaveCSS("background-position", "100% 100%");
+  await expect(surface).toHaveCSS("background-repeat", "repeat-x");
+  await expect(surface).toHaveCSS("background-attachment", "local");
+  await choose("Size / fit").selectOption("cover");
+  await choose("Position").selectOption("center");
+  await choose("Repeat").selectOption("no-repeat");
+  await choose("Attachment").selectOption("scroll");
+  const imagePixel = await rgbAt(surface, 0.175, 0.75);
+  expect(imagePixel).toEqual([0, 128, 0]);
+  await addFill("Linear gradient");
+  const paintCss = () => surface.evaluate(element => getComputedStyle(element).backgroundImage);
+  await expect(surface).toHaveCSS("background-image", /^linear-gradient\(.*paint-fixture\.svg/);
+  const beforeStop = await rgbAt(surface, 0.175, 0.75);
+  expect(beforeStop).not.toEqual(imagePixel);
+  await field(fills, "Stop 1 position percentage").fill("65");
+  await field(fills, "Stop 1 position percentage").press("Enter");
+  const afterStop = await rgbAt(surface, 0.175, 0.75);
+  expect(afterStop).not.toEqual(beforeStop);
+  expect(afterStop[1]).toBeGreaterThan(0);
+  await field(fills, "Gradient angle in degrees").fill("90");
+  await expect(surface).toHaveCSS("background-image", /90deg/);
+  const blend = fills.getByRole("combobox", { name: "Background blend" });
+  const beforeBlend = await rgbAt(surface, 0.175, 0.75);
+  await blend.selectOption("multiply");
+  await expect(surface).toHaveCSS("background-blend-mode", "multiply, normal");
+  expect(await rgbAt(surface, 0.175, 0.75)).not.toEqual(beforeBlend);
+  await expect(surface).toHaveCSS("opacity", "1");
+  await expect(surface.locator("p")).toHaveText("Paint preview");
+  await blend.selectOption("normal");
+  const gradientFirst = await paintCss();
+  await button(fills, "Move fill 1 down").click();
+  const imageFirst = await paintCss();
+  expect(imageFirst).toMatch(/^url\(.*paint-fixture\.svg.*linear-gradient/);
+  expect(await rgbAt(surface, 0.175, 0.75)).toEqual(imagePixel);
+  await button(page, "Undo").click();
+  expect(await paintCss()).toEqual(gradientFirst);
+  await button(page, "Redo").click();
+  expect(await paintCss()).toEqual(imageFirst);
+  const saved = (await stored(page)).document.pages[0].nodes[text.id].styles;
+  await page.reload();
+  await surface.press("Enter");
+  await expect(button(fills, "Image fill 1")).toBeVisible();
+  await expect(button(fills, "Linear gradient fill 2")).toBeVisible();
+  expect(await paintCss()).toEqual(imageFirst);
+  expect((await stored(page)).document.pages[0].nodes[text.id].styles).toEqual(saved);
+
+  const frame = preview(page, image.id);
+  await frame.press("Enter");
+  await button(page, "Edit image").click();
+  const replace = page.getByRole("dialog", { name: "Replace image" });
+  await field(replace, "Image URL").fill("/crop-fixture.svg");
+  await button(replace, "Apply").click();
+  const img = frame.locator("img");
+  await expect(img).toHaveAttribute("src", "/crop-fixture.svg");
+  const size = await img.evaluate(element => [element.clientWidth, element.clientHeight]);
+  expect(size).toEqual([240, 120]);
+  const position = panel.getByRole("combobox", { name: "Image position", exact: true });
+  await position.selectOption("center top");
+  await expect(img).toHaveCSS("object-fit", "cover");
+  expect(await rgbAt(img, 0.35, 0.5)).toEqual([255, 0, 0]);
+  await position.selectOption("center bottom");
+  await expect(img).toHaveCSS("object-position", "50% 100%");
+  expect(await rgbAt(img, 0.35, 0.5)).toEqual([0, 0, 255]);
+  await addFill("Image");
+  await applySource("/paint-fixture.svg");
+  await expect(frame).toHaveCSS("background-image", /paint-fixture\.svg/);
+  await button(fills, "Change image").click();
+  await applySource("url(javascript:invalid)");
+  await expect(source).toHaveAttribute("aria-invalid", "true");
+  await applySource("/broken-paint.txt");
+  await expect(fills.getByRole("alert")).toContainText("could not be loaded as an image");
+  await expect(frame).toHaveCSS("background-image", /paint-fixture\.svg/);
+  await expect(img).toHaveAttribute("src", "/crop-fixture.svg");
+  await expect(img).toHaveCSS("object-position", "50% 100%");
+  expect(await img.evaluate(element => [element.clientWidth, element.clientHeight])).toEqual(size);
+  expect(await rgbAt(img, 0.35, 0.5)).toEqual([0, 0, 255]);
+  await source.press("Escape");
+  await button(fills, "Remove fill 1").click();
+  await expect(fills.getByText("No background fills")).toBeVisible();
+  await expect(frame).toHaveCSS("background-image", "none");
+  await expect(img).toHaveAttribute("src", "/crop-fixture.svg");
+  await expect(img).toHaveCSS("object-position", "50% 100%");
+});
+
 for (const viewport of viewports) {
   test.describe(`${viewport} canvas`, () => {
     test.beforeEach(async ({ page }) => {
