@@ -364,11 +364,13 @@ export function LayoutInspector({ breakpoint, node, layerName, page, onChange, o
   const setCount = (next: string) => onChange({ gridTemplateColumns: `repeat(${next}, minmax(0, 1fr))` });
   function spacing(property: "margin" | "padding") {
     const padding = property === "padding";
-    return field([property], padding ? "Inner spacing (padding)" : "Outer spacing (margin)", <>
+    return <InspectorField label={padding ? "Inner spacing (padding)" : "Outer spacing (margin)"}
+      node={node} breakpoint={breakpoint} properties={layoutLonghands[property]}
+      onReset={() => onReset([property, ...layoutLonghands[property]])}>
       {padding && <p className="text-xs wrap-anywhere text-zinc-600">Inside {layerName}</p>}
       <Spacing property={property} style={style} onChange={onChange}
         sideField={(key, label, input) => field([key], label, input)} />
-    </>);
+    </InspectorField>;
   }
   const paired = "grid grid-cols-2 items-start gap-2";
   return <><StyleInspectorSection title="Layout & size" shortcut="Layout">

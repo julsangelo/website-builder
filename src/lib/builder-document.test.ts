@@ -3,10 +3,46 @@ import { test } from "node:test";
 import { applyDocumentOperation, duplicateSubtree, canInsertAt, insertionAtSelection, proposeNodeMove, proposeNodeMoveAt, resolveStyleProperty, resolveStyles, selectionAfterDelete, validatePageTree, type InsertionTarget, type PageDocument, type SiteDocument } from "./builder-document.ts";
 import { buildSection, createBlock, createSection, sectionPresets } from "./builder-presets.ts";
 import { emptyDocument, loadEditorSave } from "./builder-storage.ts";
+import { breakpointForWidth } from "./builder-breakpoints.ts";
 
 function blankPage(): PageDocument {
   return { id: "page", name: "Studio", title: "Studio", slug: "studio", nodes: {}, rootIds: [] };
 }
+
+test("canvas breakpoint boundaries preserve fractional widths and cascading rules", () => {
+  const node = createBlock("action", "button");
+  node.styles = { base: { opacity: 1 }, tablet: { opacity: 0.6 }, mobile: { opacity: 0.4 } };
+  for (const [width, breakpoint, opacity] of [
+    [509, "mobile", 0.4], [509.99, "mobile", 0.4], [510, "tablet", 0.6], [511, "tablet", 0.6],
+    [767, "tablet", 0.6], [768, "tablet", 0.6], [768.01, "base", 1], [769, "base", 1],
+  ] as const) {
+    assert.equal(breakpointForWidth(width), breakpoint);
+    assert.equal(resolveStyles(node, breakpointForWidth(width)).opacity, opacity);
+  }
+});
+
+test("reset an overlapped conditional declaration without deleting its winning neighbor", () => {
+  const page = blankPage();
+  const node = createBlock("action", "button");
+  page.rootIds = [node.id];
+  page.nodes[node.id] = node;
+  node.styles.base = { opacity: 1 };
+  const when = { state: "focus-visible" } as const;
+  node.rules = [
+    { breakpoint: "tablet", when, styles: { opacity: 0.6, outlineWidth: "3px" } },
+    { breakpoint: "tablet", when: { ...when, contrast: "more" }, styles: { opacity: 0.2 } },
+  ];
+  const environment = { states: ["focus", "focus-visible"], contrast: "more" } as const;
+  const resolved = resolveStyleProperty(node, "tablet", "opacity", environment, when);
+  assert.equal(resolved.current.value, 0.2);
+  assert.equal(resolved.resetTo?.value, 0.2);
+  const changed = applyDocumentOperation(documentWith(page), { type: "node.resetStyle", pageId: page.id,
+    nodeId: node.id, breakpoint: "tablet", when, property: "opacity" });
+  const result = changed.pages[0].nodes.action;
+  assert.equal(resolveStyles(result, "tablet", environment).opacity, 0.2);
+  assert.deepEqual(result.rules?.[0].styles, { outlineWidth: "3px" });
+  assert.equal(resolveStyles(result, "tablet", { states: ["focus-visible"] }).opacity, 1);
+});
 
 function documentWith(page = blankPage()): SiteDocument {
   return { ...emptyDocument, pages: [page] };

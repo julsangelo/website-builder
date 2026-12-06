@@ -9,12 +9,12 @@ export function useStyleEnvironment(id: string) {
 
 const states: SelectorState[] = ["hover", "active", "focus", "focus-visible"];
 
-// Observe the preview only when the page actually contains conditional rules.
+// Observe nodes with conditional rules and the selected node while authoring.
 // Both inspector and renderer receive this snapshot; observing never edits the document.
-export function usePreviewConditions(page: PageDocument | null) {
+export function usePreviewConditions(page: PageDocument | null, selectedId?: string, queryContainerId?: string) {
   const [environments, setEnvironments] = useState(new Map<string, StyleEnvironment>());
   useEffect(() => {
-    const nodes = Object.values(page?.nodes ?? {}).filter(node => node.rules?.length);
+    const nodes = Object.values(page?.nodes ?? {}).filter(node => node.rules?.length || node.id === selectedId);
     const artboard = document.querySelector("[data-style-preview]");
     if (!nodes.length || !artboard) {
       queueMicrotask(() => setEnvironments(current => current.size ? new Map() : current));
@@ -23,7 +23,8 @@ export function usePreviewConditions(page: PageDocument | null) {
     const dark = matchMedia("(prefers-color-scheme: dark)");
     const more = matchMedia("(prefers-contrast: more)");
     const less = matchMedia("(prefers-contrast: less)");
-    const containerIds = new Set(nodes.flatMap(node => node.rules!.flatMap(rule => rule.when.container ? [rule.when.container.nodeId] : [])));
+    const containerIds = new Set(nodes.flatMap(node => node.rules?.flatMap(rule => rule.when.container ? [rule.when.container.nodeId] : []) ?? []));
+    if (queryContainerId) containerIds.add(queryContainerId);
     const sizes = new Map<Element, ResizeObserverSize>();
     const observed = new Set<Element>();
     let frame = 0;
@@ -64,7 +65,8 @@ export function usePreviewConditions(page: PageDocument | null) {
           }
         }
         next.set(node.id, { states: states.filter(state =>
-          (!state.startsWith("focus") || node.type === "button" || node.type === "input") && target?.matches(":" + state)),
+          (!state.startsWith("focus") || node.type === "button" || node.type === "input") &&
+          (target?.matches(":" + state) || state.startsWith("focus") && target?.querySelector(":" + state))),
           colorScheme: dark.matches ? "dark" : "light", contrast: more.matches ? "more" : less.matches ? "less" : undefined, containers });
       }
       const signature = JSON.stringify([...next], (_, value) => value instanceof Map ? [...value] : value);
@@ -83,6 +85,6 @@ export function usePreviewConditions(page: PageDocument | null) {
       for (const event of events) document.removeEventListener(event, schedule, true);
       for (const media of [dark, more, less]) media.removeEventListener("change", schedule);
     };
-  }, [page]);
+  }, [page, selectedId, queryContainerId]);
   return environments;
 }

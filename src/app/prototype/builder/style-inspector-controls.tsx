@@ -1,5 +1,6 @@
 import { conditionsKey, type RuleConditions } from "@/lib/builder-styles";
 import { useStyleEnvironment } from "./preview-conditions";
+import { useStyleEditing } from "./style-editing";
 import { useId, useState, type ReactNode } from "react";
 import { ChevronDown, RotateCcw } from "lucide-react";
 
@@ -124,7 +125,8 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
   children: ReactNode;
 }) {
   const environment = useStyleEnvironment(node.id);
-  const values = properties.map((property) => ({ property, ...resolveStyleProperty(node, breakpoint, property, environment) }));
+  const { when } = useStyleEditing();
+  const values = properties.map((property) => ({ property, ...resolveStyleProperty(node, breakpoint, property, environment, when) }));
   const mixed = values.some(({ current }) => current.source !== values[0].current.source || conditionsKey(current.when) !== conditionsKey(values[0].current.when));
   const resetOutcomes = values.flatMap(({ property, resetTo }) => {
     if (!resetTo) return [];
@@ -132,7 +134,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
     const inheritedValue = formatStyleValue(property, resetTo.value);
     const value = inheritedValue ?? rendererDefault;
     if (value === undefined) return [`Restore default · ${name}`];
-    const source = inheritedValue === undefined || resetTo.source === "default" ? "default" : deviceNames[resetTo.source];
+    const source = inheritedValue === undefined || resetTo.source === "default" ? "default" : deviceNames[resetTo.source] + (resetTo.when ? ` · ${[resetTo.when.state, resetTo.when.colorScheme, resetTo.when.contrast && resetTo.when.contrast + " contrast", resetTo.when.container && "container query"].filter(Boolean).join(", ")}` : "");
     return [`Restore ${source} ${name.toLowerCase()} · ${value}`];
   });
   const resetLabel = resetOutcomes.join(". ");
@@ -173,7 +175,7 @@ export function InspectorField({ label, id, node, breakpoint, properties, render
       )}
       {mixed && <ul className="w-full text-[11px] text-zinc-600">
         {values.map(({ property, current }) => <li key={property}>
-          {propertyLabel(property)} · {sourceLabel(current.source)}
+          {propertyLabel(property)} · {sourceLabel(current.source, current.when)}
         </li>)}
       </ul>}
       <div data-style-control="" className={inline ? "col-start-2 row-start-1 min-w-0" : "w-full min-w-0 space-y-1"}>{children}</div>

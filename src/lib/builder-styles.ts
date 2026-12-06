@@ -66,7 +66,7 @@ export function conditionsKey({ state, colorScheme, contrast, container }: RuleC
   return JSON.stringify([state, colorScheme, contrast, container?.nodeId, container?.axis, container?.min, container?.max]);
 }
 
-function matches(when: RuleConditions, env: StyleEnvironment) {
+export function conditionsMatch(when: RuleConditions, env: StyleEnvironment) {
   if (when.state && !env.states?.includes(when.state)) return false;
   if (when.colorScheme && when.colorScheme !== env.colorScheme || when.contrast && when.contrast !== env.contrast) return false;
   if (!when.container) return true;
@@ -113,7 +113,7 @@ function styleLayers(node: EditorNode, breakpoint: Breakpoint, env: StyleEnviron
   for (const source of ["base", "tablet", "mobile"] as const) {
     const plain = node.styles[source];
     if (plain) layers.push({ source, styles: cssValues(plain) });
-    const rules = node.rules?.filter(rule => rule.breakpoint === source && matches(rule.when, env));
+    const rules = node.rules?.filter(rule => rule.breakpoint === source && conditionsMatch(rule.when, env));
     // Stable sort retains saved order for equally specific matching rules.
     rules?.sort((a, b) => Number(!!a.when.state) - Number(!!b.when.state) || specificity(a.when) - specificity(b.when));
     for (const rule of rules ?? []) layers.push({ source, when: rule.when, styles: cssValues(rule.styles) });

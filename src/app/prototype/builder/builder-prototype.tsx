@@ -106,6 +106,10 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import { Dialog } from "@base-ui/react/dialog";
 import { ChromeHost, PreviewChrome } from "./preview-chrome";
 import { StyleEnvironments, usePreviewConditions, useStyleEnvironment } from "./preview-conditions";
+import { breakpointForWidth } from "@/lib/builder-breakpoints";
+import { conditionsKey, conditionsMatch, type RuleConditions } from "@/lib/builder-styles";
+import { StyleEditing, useStyleEditing, editingEnvironment, selectorStates, conditionLabel } from "./style-editing";
+import { ResponsiveInspector } from "./responsive-inspector";
 import { previewStyles } from "./preview-styles";
 import { PreviewKeyframes } from "./preview-keyframes";
 import { useStyleNavigation } from "./style-navigation";
@@ -1617,11 +1621,6 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout, parentHasD
   }
 }
 
-function breakpointForWidth(width: number): Breakpoint {
-  if (width < 510) return "mobile";
-  return width <= 768 ? "tablet" : "base";
-}
-
 function Artboard({ actions, artboardRef, isResizing, viewport }: { actions: EditorActions; artboardRef: React.RefObject<HTMLElement | null>; isResizing: boolean; viewport: CanvasViewport }) {
   const environments = useContext(StyleEnvironments);
   const compactPreview = viewport.width < 768;
@@ -1737,9 +1736,19 @@ function StyleLayerName({ name }: { name: string }) {
   );
 }
 
-function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorActions; breakpoint: Breakpoint; query: string; setQuery: (value: string) => void }) {
+function Inspector({ actions, breakpoint, query, setQuery, onTarget }: { actions: EditorActions; breakpoint: Breakpoint; query: string; setQuery: (value: string) => void; onTarget: (value: Breakpoint) => void }) {
   const environments = useContext(StyleEnvironments);
-  const { page, selectedNode: node } = actions;
+  const { page, selectedNode } = actions;
+  const editing = useStyleEditing();
+  const { when } = editing;
+  const node = selectedNode && editing.inherited ? {
+    ...selectedNode,
+    ...(conditionsKey(when) === conditionsKey()
+      ? { styles: { ...selectedNode.styles, [breakpoint]: {} } }
+      : { rules: selectedNode.rules?.filter(rule => rule.breakpoint !== breakpoint || conditionsKey(rule.when) !== conditionsKey(when)) }),
+  } : selectedNode;
+  const inspectorEnvironments = new Map(environments);
+  if (node) inspectorEnvironments.set(node.id, editingEnvironment(environments.get(node.id), when));
   const [tab, setTab] = useState("style");
   const gesture = useRef<symbol | undefined>(undefined);
   const navigation = useStyleNavigation(query, setQuery);
@@ -1758,15 +1767,15 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
   const textFirst = node?.type === "heading" || node?.type === "text";
 
   function changeStyle(styles: StyleDeclarations) {
-    if (page && node) actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, styles }, gesture.current);
+    if (page && node && !editing.inherited) actions.edit({ type: "node.updateStyle", pageId: page.id, nodeId: node.id, breakpoint, when, styles }, gesture.current);
   }
 
   function resetStyle(property: keyof StyleValues | readonly (keyof StyleValues)[]) {
-    if (page && node) actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, property });
+    if (page && node) actions.edit({ type: "node.resetStyle", pageId: page.id, nodeId: node.id, breakpoint, when, property });
   }
 
   return (
-    <aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-white">
+    <StyleEnvironments.Provider value={inspectorEnvironments}><aside className="flex h-full w-full min-w-0 flex-col overflow-hidden bg-white">
       <Tabs className="min-h-0 flex-1 !gap-0" onValueChange={(value) => setTab(String(value))} value={hasSettings ? tab : "style"}>
         <div className="flex h-12 shrink-0 items-center border-b border-zinc-200 px-4 text-xs"><TabsList className="!grid !h-full !w-40 grid-cols-2 !gap-0 !p-0" variant="line"><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs data-active:text-zinc-950 after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600" value="style">Style</TabsTrigger><TabsTrigger className="!flex !h-full !w-full !items-center !justify-center px-0 pb-0.5 text-xs after:!bottom-[-1.5px] after:z-10 after:h-0.5 after:bg-orange-600 disabled:opacity-40" disabled={!hasSettings} value="settings">Settings</TabsTrigger></TabsList>{node && (!hasSettings || tab === "style") && navigation.menu}</div>
         <TabsContent className="min-h-0 min-w-0 flex-col not-data-hidden:flex focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-orange-500" value="style"
@@ -1786,8 +1795,9 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
               <div aria-label="Style scope" role="group" className="flex flex-wrap items-center gap-1.5 text-[11px]">
                 <span className="mr-auto font-medium text-zinc-600">Editing styles</span>
                 <span className="rounded-full border border-zinc-200 bg-white px-2 font-medium">{device}</span>
-                <span className="rounded-full border border-zinc-200 bg-white px-2 font-medium">Default</span>
+                <span className="max-w-full break-words rounded-xl border border-zinc-200 bg-white px-2 font-medium">{conditionLabel(when, when.container && page?.nodes[when.container.nodeId] ? String(resolveStyles(page.nodes[when.container.nodeId], breakpoint).containerName ?? page.nodes[when.container.nodeId]?.metadata?.label ?? "Container") : undefined)}</span>
               </div>
+              {(when.state || when.container || when.colorScheme || when.contrast) && <p className="text-[10px] text-zinc-500">{when.state && editing.preview ? "Selector preview on. " : "Live interactions. "}{conditionsMatch(when, environments.get(node.id) ?? {}) ? "Condition matches preview." : "Condition does not currently match preview."} Queries use live sizes and system preferences.</p>}
               {navigation.controls}
               {hiddenNode && (
                 <p className="mt-1 flex items-start gap-1.5 text-[11px] text-zinc-600">
@@ -1811,12 +1821,15 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
               <>
                 {navigation.searching && navigation.results}
                 <div key={breakpoint} hidden={navigation.searching} ref={navigation.contentRef}>
+                  <fieldset className="min-w-0" disabled={editing.inherited}>
                   {textFirst && text}
                   {node.type === "image" && appearance}
                   {page && <LayoutInspector breakpoint={breakpoint} node={node} layerName={layerName} page={page} onChange={changeStyle} onReset={resetStyle} />}
                   {!textFirst && text}
                   {node.type !== "image" && appearance}
                   <TransformInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />
+                  </fieldset>
+                  {page && selectedNode && <ResponsiveInspector node={selectedNode} page={page} breakpoint={breakpoint} environment={inspectorEnvironments.get(node.id)} onTarget={onTarget} onChange={changeStyle} onReset={resetStyle} />}
                 </div>
               </>
             ) : (
@@ -1852,7 +1865,7 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
           )}
         </TabsContent>
       </Tabs>
-    </aside>
+    </aside></StyleEnvironments.Provider>
   );
 }
 
@@ -2293,7 +2306,7 @@ function FormaVariant({
   viewport: CanvasViewport;
 }) {
   const [query, setQuery] = useState("");
-  const inspector = <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} query={query} setQuery={setQuery} />;
+  const inspector = <Inspector actions={actions} breakpoint={breakpointForWidth(viewport.width)} query={query} setQuery={setQuery} onTarget={value => onViewportChange(canvasViewportPresets[value === "base" ? "desktop" : value])} />;
   const showNavigator = !compact && variant !== "c";
   const showInspector = !compact && variant !== "b";
   const PageIcon = page?.icon ?? FileText;
@@ -2629,7 +2642,21 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [changeVariant, current, showVariantSwitcher]);
 
-  const environments = usePreviewConditions(page);
+  const [conditionScope, setConditionScope] = useState<{ selection: string; when: RuleConditions; preview: boolean; inherited: boolean }>();
+  const conditionSelection = `${page?.id}:${selectedNode?.id}`;
+  const scope = conditionScope?.selection === conditionSelection ? conditionScope : { when: {} as RuleConditions, preview: true, inherited: false };
+  const editing = {
+    ...scope,
+    setWhen: (when: RuleConditions) => setConditionScope({ ...scope, selection: conditionSelection, when, inherited: false }),
+    setPreview: (preview: boolean) => setConditionScope({ ...scope, selection: conditionSelection, preview }),
+    setInherited: (inherited: boolean) => setConditionScope({ ...scope, selection: conditionSelection, inherited }),
+  };
+  const measuredEnvironments = usePreviewConditions(page, selectedNode?.id, scope.when.container?.nodeId);
+  const environments = new Map(measuredEnvironments);
+  if (selectedNode && scope.preview && scope.when.state) {
+    const actual = environments.get(selectedNode.id);
+    environments.set(selectedNode.id, { ...actual, states: [...new Set([...(actual?.states ?? []), ...selectorStates(scope.when.state)])] });
+  }
   const actions: EditorActions = {
     page, hasPage: page !== null, selectedNode, choose, edit, insertItem, insertDrag, moveCanvasNode, moveLayer, toggleLayerCollapse,
     selection: selectedNode ? layerSelection : null,
@@ -2683,7 +2710,7 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
   const dialogPage = pages.find((page) => page.id === pageDialog?.pageId) ?? null;
   return (
     <>
-      <StyleEnvironments.Provider value={environments}>
+      <StyleEditing.Provider value={editing}><StyleEnvironments.Provider value={environments}>
         <FormaVariant
           actions={actions}
           canRedo={future.length > 0}
@@ -2703,7 +2730,7 @@ export function BuilderEditor({ showVariantSwitcher = false }: { showVariantSwit
           variant={current}
           viewport={viewport}
         />
-      </StyleEnvironments.Provider>
+      </StyleEnvironments.Provider></StyleEditing.Provider>
       <PageManagementDialog dialog={pageDialog} draftName={pageNameDraft} onClose={() => setPageDialog(null)} onConfirm={confirmPageDialog} onDraftNameChange={setPageNameDraft} page={dialogPage} />
       <LayerDeleteDialog dialog={layerDeleteDialog} onClose={() => closeLayerDelete()} onConfirm={confirmLayerDelete} />
       {showVariantSwitcher && <PrototypeSwitcher current={current} onChange={changeVariant} />}
