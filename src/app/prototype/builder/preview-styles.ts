@@ -20,7 +20,7 @@ const innerSurfaceTypes = new Set(["card", "quote", "stat", "form", "navigation"
 
 // The property determines its target. For a container the authored surface is
 // also the direct layout item, so its children continue to participate in flow.
-export function previewStyles(node: EditorNode, resolved: StyleValues, parentLayout?: ReturnType<typeof containerLayout>) {
+export function previewStyles(node: EditorNode, resolved: StyleValues, parentLayout?: ReturnType<typeof containerLayout>, parentHasDepth = false) {
   const { objectFit, objectPosition, ...declarations } = resolved;
   for (const shorthand of sideShorthands) {
     const values = boxParts(shorthand, resolved[shorthand]);
@@ -80,6 +80,8 @@ export function previewStyles(node: EditorNode, resolved: StyleValues, parentLay
   }
   if (surface.animationName) surface.animationName = previewAnimationName(node, surface.animationName);
   if (inner) {
+    // Pass the parent's 3D context through the editor frame to the painted surface.
+    if (parentHasDepth) item.transformStyle = "preserve-3d";
     if (surface.visibility !== undefined) item.visibility = surface.visibility;
     if (item.height !== undefined) surface.height = "100%";
     if (item.width !== undefined) surface.width = "100%";

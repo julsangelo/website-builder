@@ -1,14 +1,12 @@
-import { Fragment, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
-import { ArrowDown, ArrowUp, Plus, X } from "lucide-react";
+import { useId, useState, type ComponentProps, type ReactNode } from "react";
 
-import { Button } from "@/components/ui/button";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import type { Breakpoint, EditorNode, StyleValues } from "@/lib/builder-document";
 import { defaultShadow, effectEntries, filterDefaults, maskDeclarations, maskDefaults, maskProperties, readFilter, readInset, readMasks, readShadow, shadowCss, type Mask } from "@/lib/builder-effects";
 import { gradientCss, paintFromImage, splitCssList, splitCssTokens } from "@/lib/builder-fills";
 import type { StyleDeclarations } from "@/lib/builder-styles";
 import { FillImage, FillImageUrl } from "./fill-image-input";
 import { FillSelect, GradientFields, PaintColorFields } from "./fills-inspector";
+import { AddEntryMenu, OrderedStyleList } from "./ordered-style-list";
 import { CssValueInput, InspectorField, StyleInspectorSection } from "./style-inspector-controls";
 
 type EffectProps = {
@@ -18,58 +16,6 @@ type EffectProps = {
   onChange: (styles: StyleDeclarations) => void;
   onReset: (properties: keyof StyleValues | readonly (keyof StyleValues)[]) => void;
 };
-
-function AddMenu({ label, items }: { label: string; items: { label: string; add: () => void }[] }) {
-  return <DropdownMenu>
-    <DropdownMenuTrigger aria-label={label} render={<Button type="button" size="icon-xs" variant="ghost" />}>
-      <Plus aria-hidden="true" />
-    </DropdownMenuTrigger>
-    <DropdownMenuContent align="end" positionerClassName="!z-[72]">
-      {items.map(item => <DropdownMenuItem key={item.label} onClick={item.add}>{item.label}</DropdownMenuItem>)}
-    </DropdownMenuContent>
-  </DropdownMenu>;
-}
-
-function EffectStack<T>({ name, entries, onChange, children }: {
-  name: string;
-  entries: T[];
-  onChange: (entries: T[]) => void;
-  children: (entry: T, index: number, edit: (value: T) => void) => ReactNode;
-}) {
-  const list = useRef<HTMLOListElement>(null);
-  const [orderRevision, setOrderRevision] = useState(0);
-  if (!entries.length) return null;
-  function move(from: number, to: number) {
-    setOrderRevision(revision => revision + 1);
-    onChange(entries.with(from, entries[to]).with(to, entries[from]));
-    list.current?.querySelectorAll("fieldset")[to]?.focus();
-  }
-  return <ol aria-label={name + " stack"} ref={list} className="grid gap-2">
-    {entries.map((entry, index) => {
-      const label = `${name} ${index + 1}`;
-      return <li key={index} className="min-w-0">
-        <fieldset tabIndex={-1} className="min-w-0 space-y-2 rounded-md bg-zinc-50 p-2 focus-visible:outline-ring">
-          <legend className="px-1 text-xs font-medium text-zinc-700">{label}</legend>
-          <div className="flex justify-end gap-0.5">
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${label.toLowerCase()} up`}
-              disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" /></Button>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`Move ${label.toLowerCase()} down`}
-              disabled={index === entries.length - 1} onClick={() => move(index, index + 1)}><ArrowDown aria-hidden="true" /></Button>
-            <Button type="button" variant="ghost" size="icon-xs" aria-label={`Remove ${label.toLowerCase()}`}
-              onClick={event => {
-                const fields = list.current?.querySelectorAll("fieldset");
-                const fallback = event.currentTarget.closest("section")?.querySelector<HTMLButtonElement>("h2 button");
-                (fields?.[Math.min(index, entries.length - 2)] ?? fallback)?.focus();
-                setOrderRevision(revision => revision + 1);
-                onChange(entries.toSpliced(index, 1));
-              }}><X aria-hidden="true" /></Button>
-          </div>
-          <Fragment key={orderRevision}>{children(entry, index, value => onChange(entries.with(index, value)))}</Fragment>
-        </fieldset>
-      </li>;
-    })}
-  </ol>;
-}
 
 function EffectValue({ label, ...props }: Omit<ComponentProps<typeof CssValueInput>, "id" | "label"> & { label: string }) {
   const id = useId();
@@ -145,21 +91,21 @@ export function EffectsInspector({ breakpoint, node, styles, onChange, onReset, 
     declarations[property] = entries.length ? entries : "none";
     onChange(declarations);
   }
-  return <StyleInspectorSection title="Effects" shortcut="Paint" action={<AddMenu label="Add effect" items={[
+  return <StyleInspectorSection title="Effects" shortcut="Paint" action={<AddEntryMenu label="Add effect" items={[
     { label: "Shadow", add: () => onChange({ boxShadow: [...shadows, shadowCss(defaultShadow)] }) },
     ...filterStacks.map(({ property, name }) => ({ label: name, add: () => setFilters(property, [...stacks[property], `blur(${filterDefaults.blur})`]) })),
   ]} />}>
     {!shadows.length && !filters.length && !backdrop.length &&
       <p className="rounded-md bg-zinc-50 px-2 py-1.5 text-xs text-zinc-600">No shadows or filters</p>}
     {shadowPresets}
-    <EffectStack name="Shadow" entries={shadows} onChange={boxShadow => onChange({ boxShadow: boxShadow.length ? boxShadow : "none" })}>
+    <OrderedStyleList name="Shadow" entries={shadows} onChange={boxShadow => onChange({ boxShadow: boxShadow.length ? boxShadow : "none" })}>
       {(value, index, edit) => <ShadowFields key={index} value={value} onChange={edit} />}
-    </EffectStack>
+    </OrderedStyleList>
     {filterStacks.map(({ property, name }) => styles[property] !== undefined && <InspectorField key={property}
       label={name + " effects"} properties={[property]} node={node} breakpoint={breakpoint} onReset={() => onReset(property)}>
-      <EffectStack name={name} entries={stacks[property]} onChange={entries => setFilters(property, entries)}>
+      <OrderedStyleList name={name} entries={stacks[property]} onChange={entries => setFilters(property, entries)}>
         {(value, index, edit) => <FilterFields key={index} property={property} value={value} onChange={edit} />}
-      </EffectStack>
+      </OrderedStyleList>
     </InspectorField>)}
     {exactShadow}
   </StyleInspectorSection>;
@@ -239,7 +185,7 @@ export function ClippingInspector({ breakpoint, node, styles, onChange, onReset 
   const [imageDraft, setImageDraft] = useState(false);
   const masks = readMasks(styles);
   const commit = (masks: Mask[]) => onChange(maskDeclarations(masks));
-  return <StyleInspectorSection title="Clipping & masking" shortcut="Paint" action={<AddMenu label="Add mask" items={[
+  return <StyleInspectorSection title="Clipping & masking" shortcut="Paint" action={<AddEntryMenu label="Add mask" items={[
     { label: "Linear gradient mask", add: () => { setImageDraft(false); commit([...masks, newMask(defaultMaskGradient)]); } },
     { label: "Image mask", add: () => setImageDraft(true) },
   ]} />}>
@@ -253,9 +199,9 @@ export function ClippingInspector({ breakpoint, node, styles, onChange, onReset 
         commit([...masks, newMask(source)]);
         setImageDraft(false);
       }} />}
-      <EffectStack name="Mask" entries={masks} onChange={commit}>
+      <OrderedStyleList name="Mask" entries={masks} onChange={commit}>
         {(mask, index, edit) => <MaskFields key={index} mask={mask} hasLowerMask={index < masks.length - 1} onChange={edit} />}
-      </EffectStack>
+      </OrderedStyleList>
     </InspectorField>
   </StyleInspectorSection>;
 }

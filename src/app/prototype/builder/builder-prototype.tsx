@@ -110,6 +110,7 @@ import { previewStyles } from "./preview-styles";
 import { PreviewKeyframes } from "./preview-keyframes";
 import { useStyleNavigation } from "./style-navigation";
 import { AppearanceInspector } from "./appearance-inspector";
+import { TransformInspector } from "./transform-inspector";
 import { LayoutInspector } from "./layout-inspector";
 import { containerLayout } from "./layout-context";
 import { ButtonLinkControl, lineClampCount, PreviewText, textFlowStyle } from "./preview-content";
@@ -1340,7 +1341,7 @@ type PreviewMove = {
 };
 
 function PreviewSelectable({
-  actions, children, className, emptyContainer, hasButton, move, node, style,
+  actions, children, className, emptyContainer, hasButton, move, node, style, transformedSurface,
 }: {
   actions: EditorActions;
   children: ReactNode;
@@ -1350,6 +1351,7 @@ function PreviewSelectable({
   move: PreviewMove;
   node: EditorNode;
   style: CSSProperties;
+  transformedSurface: boolean;
 }) {
   const selected = actions.selectedNode?.id === node.id;
   const { label } = nodeDetails(node);
@@ -1388,7 +1390,7 @@ function PreviewSelectable({
       tabIndex={0}
     >
       <ChromeHost.Provider value={selected ? host : null}>{children}</ChromeHost.Provider>
-      {anchor && (selected || hovered || focused) && <PreviewChrome anchor={anchor} id={node.id} selected={selected || focused} onHost={setHost}>
+      {anchor && (selected || hovered || focused) && <PreviewChrome anchor={anchor} id={node.id} selected={selected || focused} onHost={setHost} transformedSurface={transformedSurface}>
         {selected && hasButton && (
           <ButtonLinkControl content={node.content} onCommit={(content) => actions.updateBlockContent(node.id, content)} />
         )}
@@ -1440,7 +1442,7 @@ const presetContainerClasses: Record<string, string> = {
   "preset-stat": "rounded-lg bg-white p-7 text-center text-zinc-900 [&_:is(h1,h2,h3,h4,h5,h6)]:text-5xl",
 };
 
-function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove; parentLayout?: ReturnType<typeof containerLayout> }) {
+function PreviewNode({ actions, node, breakpoint, move, parentLayout, parentHasDepth = false }: { actions: EditorActions; node: EditorNode; breakpoint: Breakpoint; move: PreviewMove; parentLayout?: ReturnType<typeof containerLayout>; parentHasDepth?: boolean }) {
   const environment = useStyleEnvironment(node.id);
   const page = actions.page;
   if (!node.visible || node.hiddenAt?.[breakpoint] || !page) return null;
@@ -1448,11 +1450,13 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
   const appearance = typeof metadata?.appearance === "string" ? metadata.appearance : "";
   const style = resolveStyles(node, breakpoint, environment);
   const layout = containerLayout(node, style);
+  const hasDepth = style.transformStyle === "preserve-3d" || (style.perspective !== undefined && style.perspective !== "none");
   const children = node.childIds.map((id) => (
-    <PreviewNode actions={actions} breakpoint={breakpoint} key={id} move={move} node={page.nodes[id]} parentLayout={layout} />
+    <PreviewNode actions={actions} breakpoint={breakpoint} key={id} move={move} node={page.nodes[id]} parentLayout={layout} parentHasDepth={hasDepth} />
   ));
   const { itemStyle, surfaceStyle, textStyle, objectFit, objectPosition } =
-    previewStyles(node, style, parentLayout);
+    previewStyles(node, style, parentLayout, parentHasDepth);
+  const transformedSurface = surfaceStyle.transform !== undefined && surfaceStyle.transform !== "none" && itemStyle.transform === undefined;
   const hasButton = node.type === "button" || node.type === "card" || node.type === "form" || node.type === "navigation";
   const clamped = !!lineClampCount(textStyle);
   const updateContent = (content: NodeContent) => actions.updateBlockContent(node.id, content);
@@ -1481,7 +1485,7 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
       style={node.type === "button" ? surfaceStyle : undefined}>{preview}</span> : preview;
   };
   const frame = (className: string, body?: ReactNode, nested: ReactNode = children) => (
-    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible && !page.nodes[id].hiddenAt?.[breakpoint])} hasButton={hasButton} move={move} node={node} style={itemStyle}>
+    <PreviewSelectable actions={actions} className={className} emptyContainer={isContainer(node.type) && !node.childIds.some((id) => page.nodes[id].visible && !page.nodes[id].hiddenAt?.[breakpoint])} hasButton={hasButton} move={move} node={node} style={itemStyle} transformedSurface={transformedSurface}>
       {node.keyframes?.length ? <PreviewKeyframes node={node} /> : null}
       {body}
       {nested}
@@ -1531,9 +1535,12 @@ function PreviewNode({ actions, node, breakpoint, move, parentLayout }: { action
     case "preset-question": {
       const triggerIndex = node.childIds.findIndex((id) => page.nodes[id].metadata?.disclosureTrigger === true && page.nodes[id].visible && !page.nodes[id].hiddenAt?.[breakpoint]);
       if (triggerIndex === -1) return frame("py-2 text-zinc-900");
+      const { perspective, perspectiveOrigin, transformStyle } = itemStyle;
+      delete itemStyle.perspective;
+      delete itemStyle.perspectiveOrigin;
       return frame("py-2 text-zinc-900", (
-        <details open={metadata?.open === true}>
-          <summary className="cursor-pointer py-2 [&>div]:inline-block">{children[triggerIndex]}</summary>
+        <details open={metadata?.open === true} style={{ perspective, perspectiveOrigin, transformStyle }}>
+          <summary className="cursor-pointer py-2 [&>div]:inline-block" style={{ transformStyle: hasDepth ? "preserve-3d" : undefined }}>{children[triggerIndex]}</summary>
           {children.filter((_, index) => index !== triggerIndex)}
         </details>
       ), null);
@@ -1809,6 +1816,7 @@ function Inspector({ actions, breakpoint, query, setQuery }: { actions: EditorAc
                   {page && <LayoutInspector breakpoint={breakpoint} node={node} layerName={layerName} page={page} onChange={changeStyle} onReset={resetStyle} />}
                   {!textFirst && text}
                   {node.type !== "image" && appearance}
+                  <TransformInspector breakpoint={breakpoint} node={node} onChange={changeStyle} onReset={resetStyle} />
                 </div>
               </>
             ) : (

@@ -1657,6 +1657,177 @@ test("Effects preserve shadow and filter stack order through edits, undo and rel
   await expect(surface).toHaveCSS("filter", "saturate(1.4) blur(12px)");
 });
 
+test("Transform order, pivot, and shared compact controls survive history and reload", async ({ page }) => {
+  const { studio } = fixture([]);
+  const target = createBlock("transform-target", "heading", { title: "Asymmetric block" });
+  target.metadata = { label: "Asymmetric block" };
+  target.styles.base = { width: "320px", height: "130px", backgroundColor: "#fcd9bf" };
+  const sibling = createBlock("transform-sibling", "heading", { title: "Sibling" });
+  sibling.metadata = { label: "Sibling" };
+  sibling.styles.base = { width: "180px", height: "120px" };
+  studio.rootIds = [target.id, sibling.id];
+  studio.nodes = { [target.id]: target, [sibling.id]: sibling };
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const frame = preview(page, target.id);
+  const untouched = preview(page, sibling.id);
+  const siblingBefore = await untouched.boundingBox();
+  const expanded = panel.locator("[data-expanded-controls] > summary");
+  const inlineTransform = () => frame.evaluate(element => (element as HTMLElement).style.transform);
+  const savedTransform = async () => (await stored(page)).document.pages[0].nodes[target.id].styles.base.transform;
+  await button(row(page, target.id), "Asymmetric block").click();
+  await field(panel, "Translate X").fill("80");
+  await field(panel, "Rotate").fill("30");
+  const original = ["translate(80px, 0px)", "rotateZ(30deg)"];
+  const reversed = original.toReversed();
+  expect(await savedTransform()).toEqual(original);
+  const translateFirst = (await frame.boundingBox())!;
+  await expanded.click();
+  await expect(field(panel, "Translate X")).toHaveValue("80px");
+  await expect(field(panel, "Rotate Z")).toHaveValue("30deg");
+  await button(panel, "Move transform 2 up").press("Enter");
+  expect(await savedTransform()).toEqual(reversed);
+  const rotateFirst = (await frame.boundingBox())!;
+  expect(Math.abs(rotateFirst.y - translateFirst.y)).toBeGreaterThan(20);
+  await button(page, "Undo").click();
+  expect(await savedTransform()).toEqual(original);
+  expect(await frame.boundingBox()).toEqual(translateFirst);
+  await button(page, "Redo").click();
+  expect(await savedTransform()).toEqual(reversed);
+  expect(await frame.boundingBox()).toEqual(rotateFirst);
+
+  await panel.getByRole("combobox", { name: "Origin", exact: true }).selectOption("left top");
+  await expect(frame).toHaveCSS("transform-origin", "0px 0px");
+  const cornerPivot = (await frame.boundingBox())!;
+  expect(Math.hypot(cornerPivot.x - rotateFirst.x, cornerPivot.y - rotateFirst.y)).toBeGreaterThan(20);
+  await button(panel, "Add transform").click();
+  await page.getByRole("menuitem", { name: "Scale X / Y", exact: true }).click();
+  await field(panel, "Scale X").fill("1.25");
+  await expanded.click();
+  await expect(field(panel, "Scale")).toHaveValue("Mixed");
+  await field(panel, "Scale").fill("110%");
+  const final = [...reversed, "scale(1.1, 1.1)"];
+  expect(await savedTransform()).toEqual(final);
+  expect(await untouched.boundingBox()).toEqual(siblingBefore);
+  await expect(untouched).toHaveCSS("transform", "none");
+  await button(row(page, sibling.id), "Sibling").click();
+  const hit = await frame.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    for (const y of [0.25, 0.5, 0.75].map(fraction => rect.top + fraction * rect.height)) {
+      for (const x of [0.25, 0.5, 0.75].map(fraction => rect.left + fraction * rect.width)) {
+        if (element.contains(document.elementFromPoint(x, y))) return { x, y };
+      }
+    }
+    throw new Error("The transformed block has no reachable canvas hit target.");
+  });
+  await page.mouse.click(hit.x, hit.y);
+  await expect(frame).toHaveAttribute("aria-pressed", "true");
+
+  await page.reload();
+  await button(row(page, target.id), "Asymmetric block").click();
+  expect(await savedTransform()).toEqual(final);
+  expect(await inlineTransform()).toBe(final.join(" "));
+  await expect(frame).toHaveCSS("transform-origin", "0px 0px");
+});
+
+test("Transform depth projects a rotated child surface and backface controls its hit target", async ({ page }) => {
+  const { studio } = fixture([]);
+  const parent = createBlock("depth-parent", "grid");
+  const child = createBlock("depth-child", "button", { buttonLabel: "Rotated child" });
+  parent.metadata = { label: "Depth parent" };
+  parent.styles.base = { display: "block", width: "440px", height: "240px", padding: "60px", backgroundColor: "#e0e7ff" };
+  child.metadata = { label: "Rotated child" };
+  child.styles.base = { width: "150px", height: "64px", backgroundColor: "#923c21" };
+  child.parentId = parent.id;
+  parent.childIds = [child.id];
+  studio.rootIds = [parent.id];
+  studio.nodes = { [parent.id]: parent, [child.id]: child };
+  await openEditor(page, [studio]);
+  const panel = stylePanel(page);
+  const frame = preview(page, child.id);
+  const surface = frame.locator("[data-style-surface]");
+  const parentFrame = preview(page, parent.id);
+  const expanded = panel.locator("[data-expanded-controls] > summary");
+  const chooseChild = () => button(row(page, child.id), "Rotated child").click();
+  const chooseParent = () => button(row(page, parent.id), "Depth parent").click();
+  const add = async (name: string, label: string, value: string) => {
+    await button(panel, "Add transform").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+    await field(panel, label).fill(value);
+  };
+  const select = (name: string) => panel.getByRole("combobox", { name, exact: true });
+  const hitChild = () => surface.evaluate(element => {
+    const rect = element.getBoundingClientRect();
+    return !!document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2)?.closest('[data-node-id="depth-child"] [data-style-surface]');
+  });
+  await chooseChild();
+  await expanded.click();
+  await expect(select("3D children")).toHaveCount(0);
+  await expect(field(panel, "Perspective")).toHaveCount(0);
+  await add("Translate Z", "Translate Z", "70");
+  await add("Rotate Y", "Rotate Y", "145");
+  await expect(frame).toHaveCSS("transform", "none");
+  await expect(surface).toHaveCSS("transform", /^matrix3d/);
+  const unprojected = (await surface.boundingBox())!;
+
+  await chooseParent();
+  await field(panel, "Perspective").fill("420");
+  await expect(parentFrame).toHaveCSS("perspective", "420px");
+  await expanded.click();
+  await select("3D children").selectOption("preserve-3d");
+  await expect(parentFrame).toHaveCSS("transform-style", "preserve-3d");
+  await expect(frame).toHaveCSS("transform-style", "preserve-3d");
+  const projected = (await surface.boundingBox())!;
+  expect(Math.abs(projected.width - unprojected.width)).toBeGreaterThan(5);
+  await add("Rotate X", "Rotate X", "24deg");
+  const preserved = (await surface.boundingBox())!;
+  await select("3D children").selectOption("flat");
+  const flattened = (await surface.boundingBox())!;
+  expect(Math.hypot(preserved.y - flattened.y, preserved.height - flattened.height)).toBeGreaterThan(2);
+  await select("3D children").selectOption("preserve-3d");
+  await expect.poll(hitChild).toBe(true);
+  await surface.click();
+  await expect(frame).toHaveAttribute("aria-pressed", "true");
+  await expanded.click();
+  await select("Backface").selectOption("hidden");
+  await expect(surface).toHaveCSS("backface-visibility", "hidden");
+  await expect.poll(hitChild).toBe(false);
+  await chooseParent();
+  await chooseChild();
+  await expect(frame).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Transform controls preserve legacy CSS and leave repeated entries individually editable", async ({ page }) => {
+  const { studio } = fixture([], 1);
+  const id = studio.rootIds[0];
+  studio.nodes[id].metadata = { label: "Legacy transform" };
+  const css = "rotate(10deg) translateY(calc(10% + 2px)) rotateZ(20deg) skew(-4deg, 7deg)";
+  studio.nodes[id].styles.base.transform = css;
+  await openEditor(page, [studio]);
+  await button(row(page, id), "Legacy transform").click();
+  const panel = stylePanel(page);
+  const compact = panel.locator("[data-compact-controls]");
+  await expect(compact.getByText("Mixed", { exact: true })).toBeVisible();
+  await expect(field(compact, "Translate Y")).toHaveValue("calc(10% + 2px)");
+  await expect(field(compact, "Skew X")).toHaveValue("-4deg");
+  await expect(field(compact, "Skew Y")).toHaveValue("7deg");
+  const saved = async () => (await stored(page)).document.pages[0].nodes[id].styles.base.transform;
+  expect(await saved()).toBe(css);
+
+  await panel.locator("[data-expanded-controls] > summary").click();
+  const third = panel.getByRole("group", { name: "Transform 3", exact: true });
+  await field(third, "Rotate Z").fill("25°");
+  await field(panel, "Exact origin").fill("25% 75% 5px");
+  expect(await preview(page, id).evaluate(element => (element as HTMLElement).style.transformOrigin)).toBe("25% 75% 5px");
+  await button(panel, "Remove transform 1").click();
+  expect(await saved()).toEqual(["translateY(calc(10% + 2px))", "rotateZ(25deg)", "skew(-4deg, 7deg)"]);
+  const search = panel.getByRole("searchbox", { name: "Search styles" });
+  await search.fill("rotate");
+  await panel.getByRole("region", { name: "Style search results" }).getByRole("button", { name: "Rotate Transform", exact: true }).click();
+  await expect(field(compact, "Rotate")).toBeFocused();
+  await expect(field(compact, "Rotate")).toHaveValue("25deg");
+});
+
 function effectFixture(backgroundImage: string, backgroundColor: string) {
   const { studio } = fixture([]);
   const parent = createBlock("pattern", "grid");
@@ -1797,7 +1968,7 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(preview(page, heading.id)).toHaveAttribute("aria-pressed", "true");
   await expect(context).toHaveText(name);
   await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
-  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Border & outline", "Appearance", "Effects", "Clipping & masking"]);
+  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Border & outline", "Appearance", "Effects", "Clipping & masking", "Transform"]);
 
   const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
   await handle.press("End");
@@ -1806,6 +1977,9 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   expect(await layerName.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
   await expect(style.getByRole("group", { name: "Style scope" }).getByText("Desktop", { exact: true })).toBeInViewport();
   expect(await viewport.evaluate((el) => el.scrollWidth)).toBe(await viewport.evaluate((el) => el.clientWidth));
+  await style.locator("[data-expanded-controls] > summary").click();
+  await expect(style.getByRole("combobox", { name: "Backface", exact: true })).toBeVisible();
+  expect(await viewport.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
 
   const text = button(style, "Typography");
   const layout = button(style, "Layout & size");

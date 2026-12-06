@@ -69,6 +69,9 @@ export function useStyleNavigation(query: string, setQuery: (query: string) => v
     });
     const advanced = field?.element.closest("details");
     if (advanced) advanced.open = true;
+    const compact = field?.element.closest("[data-compact-controls]");
+    const expanded = compact?.parentElement?.querySelector<HTMLDetailsElement>(":scope > [data-expanded-controls]");
+    if (expanded) expanded.open = false;
     const controls = field?.element.querySelector("[data-style-control]") ?? field?.element;
     const target = controls?.querySelector<HTMLElement>("input:not(:disabled), select:not(:disabled), button:not(:disabled), textarea:not(:disabled)") ?? heading;
     target.focus({ preventScroll: true });
