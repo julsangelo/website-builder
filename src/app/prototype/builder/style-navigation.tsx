@@ -18,11 +18,12 @@ function readSections(root: HTMLElement) {
     const shortcut = element.dataset.shortcut as StyleShortcut;
     const fields = Array.from(element.querySelectorAll<HTMLElement>("[data-style-field]"), field => {
       const label = field.dataset.styleField!;
+      const context = field.closest("fieldset")?.querySelector("legend")?.textContent?.trim();
       const properties = (field.dataset.properties ?? "").split(" ");
       const terms = properties.flatMap(property => [
         property, property.replace(/[A-Z]/g, letter => " " + letter.toLowerCase()), aliases[property] ?? "",
       ]);
-      return { element: field, label, keywords: [title, shortcut, label, ...terms].join(" ").toLowerCase() };
+      return { element: field, label, context, keywords: [title, shortcut, label, context, ...terms].join(" ").toLowerCase() };
     });
     return { element, title, shortcut, fields };
   }).filter(section => section.fields.length);
@@ -137,10 +138,10 @@ export function useStyleNavigation(query: string, setQuery: (query: string) => v
       }
     }}>
     {!matches.length && <p role="status" className="p-2 text-xs text-zinc-600">No matching styles.</p>}
-    {matches.map(({ section, field }) => <Button key={section.title + field.label} variant="ghost"
+    {matches.map(({ section, field }, index) => <Button key={`${section.title}:${field.context}:${field.label}:${index}`} variant="ghost"
       className="h-auto w-full justify-between gap-2 whitespace-normal px-2 py-2 text-left text-xs"
       onClick={() => navigate(section, field)}>
-      {field.label}<span className="text-right text-[10px] font-normal text-zinc-500">{section.title}</span>
+      {field.label}<span className="text-right text-[10px] font-normal text-zinc-500">{field.context || section.title}</span>
     </Button>)}
   </div>;
 

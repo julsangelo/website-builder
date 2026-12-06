@@ -4,8 +4,10 @@ import { Plus, RotateCcw } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { effectEntries } from "@/lib/builder-effects";
 import { borderLonghands, boxParts } from "@/lib/builder-layout";
 import type { StyleDeclarations } from "@/lib/builder-styles";
+import { ClippingInspector, EffectsInspector } from "./effects-inspector";
 import { ColorPicker } from "./inspector-color-picker";
 import { FillsInspector } from "./fills-inspector";
 import { resolveStyles, type Breakpoint, type EditorNode, type StyleValues } from "@/lib/builder-document";
@@ -96,6 +98,7 @@ export function AppearanceInspector({ breakpoint, device, node, onChange, onRese
     borderLonghands.borderStyle.some(key => styles[key] !== undefined) ? "Mixed" : "default";
   const borderOff = borderStyle === "none" || borderStyle === "hidden";
   const shadow = styles.boxShadow ?? "none";
+  const shadowEntries = effectEntries(shadow);
   const fit = styles.objectFit ?? imageDefaults.objectFit;
   const position = String(styles.objectPosition ?? imageDefaults.objectPosition);
 
@@ -333,21 +336,21 @@ export function AppearanceInspector({ breakpoint, device, node, onChange, onRese
         {cssValue("borderRadius", "Exact corner radius", "Enter a radius such as 12px or 50%.")}
       </AdvancedControls>
     </StyleInspectorSection>
-    <StyleInspectorSection title="Effects" shortcut="Paint">
-        {field("boxShadow", "Shadow", () => (
+    <EffectsInspector node={node} breakpoint={breakpoint} styles={styles} onChange={onChange} onReset={onReset}
+      shadowPresets={field("boxShadow", "Shadow", () => (
           <>
-            <InspectorChoices diagramColumns={4} label="Shadow presets" options={shadows.map((option) => ({
+            {shadowEntries.length <= 1 && <InspectorChoices diagramColumns={4} label="Shadow presets" options={shadows.map((option) => ({
               ...option,
               icon: <span aria-hidden="true" className="grid h-8 w-full place-items-center">
                 <span className="h-5 w-8 max-w-full scale-75 rounded border border-zinc-300 bg-white" style={{ boxShadow: option.value }} />
               </span>,
-            }))} value={shadow} onChange={(boxShadow) => onChange({ boxShadow })} />
-            {!shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
+            }))} value={shadow} onChange={(boxShadow) => onChange({ boxShadow })} />}
+            {shadowEntries.length <= 1 && !shadows.some((option) => option.value === shadow) && <p className="text-xs text-zinc-600">Custom shadow</p>}
           </>
         ), false)}
-      <AdvancedControls>
+      exactShadow={<AdvancedControls>
         {cssValue("boxShadow", "Custom shadow", "Enter a shadow such as 0 4px 12px #0003, or none.")}
-      </AdvancedControls>
-    </StyleInspectorSection>
+      </AdvancedControls>} />
+    <ClippingInspector node={node} breakpoint={breakpoint} styles={styles} onChange={onChange} onReset={onReset} />
   </>;
 }

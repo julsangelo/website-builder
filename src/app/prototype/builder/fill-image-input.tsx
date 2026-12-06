@@ -4,9 +4,10 @@ import { Input } from "@/components/ui/input";
 import { normalizeBackgroundImage } from "@/lib/builder-fills";
 import { decodeImage } from "./preview-image";
 
-export function FillImageUrl({ id, image, onApply, onCancel }: {
+export function FillImageUrl({ id, image, label = "Background image URL", onApply, onCancel }: {
   id: string;
   image?: string;
+  label?: string;
   onApply: (image: string) => void;
   onCancel: () => void;
 }) {
@@ -61,7 +62,7 @@ export function FillImageUrl({ id, image, onApply, onCancel }: {
         onCancel();
       }
     }}>
-      <label htmlFor={`${id}-url`} className="text-[11px] font-medium text-zinc-700">Background image URL</label>
+      <label htmlFor={`${id}-url`} className="text-[11px] font-medium text-zinc-700">{label}</label>
       <Input aria-describedby={error ? errorId : undefined} aria-invalid={!!error || undefined}
         className="min-w-0 bg-zinc-50 text-xs md:text-xs" defaultValue={image?.slice(5, -2) ?? ""}
         id={`${id}-url`} placeholder="https://…" readOnly={pending} ref={input} spellCheck={false}
@@ -75,7 +76,7 @@ export function FillImageUrl({ id, image, onApply, onCancel }: {
   );
 }
 
-export function FillImage({ image, onChange }: { image: string; onChange: (image: string) => void }) {
+export function FillImage({ image, label, onChange }: { image: string; label?: string; onChange: (image: string) => void }) {
   const formId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const [editing, setEditing] = useState(false);
@@ -96,7 +97,7 @@ export function FillImage({ image, onChange }: { image: string; onChange: (image
           <span className="truncate">{source}</span>
         </Button>
       </div>
-      {editing && <FillImageUrl key={image} id={formId} image={image} onCancel={close} onApply={(next) => {
+      {editing && <FillImageUrl key={image} id={formId} image={image} label={label} onCancel={close} onApply={(next) => {
         close();
         onChange(next);
       }} />}

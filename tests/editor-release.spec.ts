@@ -1616,6 +1616,166 @@ test("a Layers drag scrolls a long tree and applies the indicated sibling positi
   expect((await stored(page)).document.pages[0].rootIds.slice(0, 5)).toEqual(["extra-0", "extra-1", "extra-4", "extra-2", "extra-3"]);
 });
 
+test("Effects preserve shadow and filter stack order through edits, undo and reload", async ({ page }) => {
+  const { studio } = fixture([], 1);
+  const id = studio.rootIds[0];
+  const node = studio.nodes[id];
+  node.metadata = { label: "Effect heading" };
+  node.styles.base.boxShadow = "inset -2px 0 4px rgb(255, 0, 0)";
+  await openEditor(page, [studio]);
+  const surface = preview(page, id);
+  const select = () => button(row(page, id), "Effect heading").click();
+  const add = async (name: string) => {
+    await button(page, "Add effect").click();
+    await page.getByRole("menuitem", { name, exact: true }).click();
+  };
+  await select();
+  await add("Shadow");
+  await field(stylePanel(page).getByRole("group", { name: "Shadow 2", exact: true }), "Offset X").fill("15");
+  await expect(surface).toHaveCSS("box-shadow", /rgb\(255, 0, 0\) -2px 0px 4px 0px inset, .*15px 12px 28px -8px/);
+  const ordered = (await stored(page)).document.pages[0].nodes[id].styles.base.boxShadow;
+  expect(ordered).toEqual(["inset -2px 0 4px rgb(255, 0, 0)", expect.stringMatching(/^15px 12px 28px -8px /)]);
+
+  await add("Filter");
+  await add("Filter");
+  const second = stylePanel(page).getByRole("group", { name: "Filter 2", exact: true });
+  await second.getByLabel("Filter type").selectOption("saturate");
+  await second.getByLabel("Amount").fill("140%");
+  await expect(surface).toHaveCSS("filter", "blur(12px) saturate(1.4)");
+  await button(page, "Move filter 2 up").click();
+  await expect(surface).toHaveCSS("filter", "saturate(1.4) blur(12px)");
+
+  await button(page, "Remove shadow 1").click();
+  await expect(surface).not.toHaveCSS("box-shadow", /inset/);
+  await button(page, "Undo").click();
+  await expect(surface).toHaveCSS("box-shadow", /inset, .*15px 12px 28px -8px/);
+  expect((await stored(page)).document.pages[0].nodes[id].styles.base.boxShadow).toEqual(ordered);
+  await page.reload();
+  await select();
+  await expect(surface).toHaveAttribute("aria-pressed", "true");
+  await expect(surface).toHaveCSS("box-shadow", /inset, .*15px 12px 28px -8px/);
+  await expect(surface).toHaveCSS("filter", "saturate(1.4) blur(12px)");
+});
+
+function effectFixture(backgroundImage: string, backgroundColor: string) {
+  const { studio } = fixture([]);
+  const parent = createBlock("pattern", "grid");
+  parent.metadata = { label: "Pattern" };
+  parent.styles.base = { display: "block", width: "300px", height: "144px", padding: "16px", backgroundImage };
+  const target = createBlock("effect-target", "grid");
+  target.metadata = { label: "Effect target" };
+  target.styles.base = { display: "block", width: "240px", height: "100px", padding: "0", backgroundColor };
+  target.parentId = parent.id;
+  parent.childIds = [target.id];
+  studio.rootIds = [parent.id];
+  studio.nodes = { [parent.id]: parent, [target.id]: target };
+  return { studio, target };
+}
+
+async function surfacePixels(page: Page, surface: Locator, points: [number, number][]) {
+  const { width, height } = await surface.evaluate(element => ({
+    width: (element as HTMLElement).offsetWidth,
+    height: (element as HTMLElement).offsetHeight,
+  }));
+  const png = (await surface.screenshot({ scale: "css", animations: "disabled" })).toString("base64");
+  return page.evaluate(async ({ png, points, width, height }) => {
+    const image = new Image();
+    image.src = "data:image/png;base64," + png;
+    await image.decode();
+    const canvas = window.document.createElement("canvas");
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(image, 0, 0);
+    return points.map(([x, y]) => Array.from(ctx.getImageData(
+      Math.floor(x * image.width / width), Math.floor(y * image.height / height), 1, 1,
+    ).data).slice(0, 3));
+  }, { png, points, width, height });
+}
+
+test("Effects blur content and the backdrop independently", async ({ page }) => {
+  const { studio, target } = effectFixture("repeating-linear-gradient(90deg, red 0 8px, cyan 8px 16px)", "rgb(255 255 255 / 10%)");
+  const child = createBlock("ink", "grid");
+  child.parentId = target.id;
+  child.styles.base = { width: "80px", height: "90px", padding: "0", backgroundColor: "black" };
+  target.childIds = [child.id];
+  studio.nodes[child.id] = child;
+  await openEditor(page, [studio]);
+  await button(row(page, target.id), "Effect target").click();
+  const surface = preview(page, target.id);
+  const points: [number, number][] = [[78, 42], [162, 42], [170, 42]];
+  const baseline = await surfacePixels(page, surface, points);
+  expect(baseline[0]).toEqual([0, 0, 0]);
+  expect(Math.abs(baseline[1][0] - baseline[2][0])).toBeGreaterThan(150);
+
+  await button(page, "Add effect").click();
+  await page.getByRole("menuitem", { name: "Filter", exact: true }).click();
+  await expect(surface).toHaveCSS("filter", "blur(12px)");
+  const contentBlur = await surfacePixels(page, surface, points);
+  expect(Math.max(...contentBlur[0])).toBeGreaterThan(30);
+  expect(Math.abs(contentBlur[1][0] - contentBlur[2][0])).toBeGreaterThan(150);
+
+  await button(page, "Remove filter 1").click();
+  await button(page, "Add effect").click();
+  await page.getByRole("menuitem", { name: "Backdrop filter", exact: true }).click();
+  await expect(surface).toHaveCSS("backdrop-filter", "blur(12px)");
+  const backdropBlur = await surfacePixels(page, surface, points);
+  expect(backdropBlur[0]).toEqual([0, 0, 0]);
+  expect(Math.abs(backdropBlur[1][0] - backdropBlur[2][0])).toBeLessThan(25);
+});
+
+test("Rounded inset and mask compositing affect pixels while Layers can still select the same node", async ({ page }) => {
+  const { studio, target } = effectFixture("linear-gradient(white, white)", "#005aff");
+  await page.route("**/effect-mask.svg", route => route.fulfill({
+    contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="240" height="100"><rect width="145" height="100" fill="black"/></svg>',
+  }));
+  await openEditor(page, [studio]);
+  const choose = () => button(row(page, target.id), "Effect target").click();
+  await choose();
+  const surface = preview(page, target.id);
+  const clip = stylePanel(page).locator('[data-style-section="Clipping & masking"]');
+  await clip.getByRole("combobox", { name: "Clip path", exact: true }).selectOption("inset");
+  await field(clip, "Inset top").fill("8px");
+  await field(clip, "Inset right").fill("16px");
+  await field(clip, "Inset bottom").fill("10px");
+  await field(clip, "Inset left").fill("4px");
+  await field(clip, "Round").fill("30px");
+  await expect(surface).toHaveCSS("clip-path", "inset(8px 16px 10px 4px round 30px)");
+  const corners: [number, number][] = [[6, 10], [34, 12], [230, 50]];
+  expect(await surfacePixels(page, surface, corners)).toEqual([[255, 255, 255], [0, 90, 255], [255, 255, 255]]);
+
+  await button(page, "Add mask").click();
+  await page.getByRole("menuitem", { name: "Linear gradient mask" }).click();
+  await button(page, "Add mask").click();
+  await page.getByRole("menuitem", { name: "Image mask" }).click();
+  await field(clip, "Mask image URL").fill("/effect-mask.svg");
+  await button(clip, "Apply").click();
+  const top = clip.getByRole("group", { name: "Mask 1", exact: true });
+  const lower = clip.getByRole("group", { name: "Mask 2", exact: true });
+  await lower.getByLabel("Mask mode").selectOption("alpha");
+  await lower.getByLabel("Mask repeat").selectOption("repeat-x");
+  await field(lower, "Exact mask size").fill("240px 100px");
+  await expect(surface).toHaveCSS("mask-repeat", "no-repeat, repeat-x");
+  await expect(surface).toHaveCSS("mask-size", "cover, 240px 100px");
+  const maskPoints: [number, number][] = [[45, 47], [170, 47]];
+  const add = await surfacePixels(page, surface, maskPoints);
+  expect(add[1][0]).toBeLessThan(220);
+  await top.getByLabel("Composite").selectOption("intersect");
+  await expect(surface).toHaveCSS("mask-composite", "intersect, add");
+  const intersect = await surfacePixels(page, surface, maskPoints);
+  expect(intersect[0][0]).toBeLessThan(100);
+  expect(intersect[1]).toEqual([255, 255, 255]);
+  await field(top, "Stop 1 color alpha percentage").fill("0");
+  expect(await surfacePixels(page, surface, maskPoints)).toEqual([[255, 255, 255], [255, 255, 255]]);
+  await button(row(page, "pattern"), "Pattern").click();
+  await choose();
+  await expect(surface).toHaveAttribute("aria-pressed", "true");
+  const chrome = page.locator('[data-chrome-for="effect-target"]');
+  await expect(chrome).toBeVisible();
+  await expect(button(chrome, "Move Effect target")).toBeVisible();
+});
+
 test("Style keeps selection context and collapsible headings usable at minimum width", async ({ page }) => {
   const { studio, second } = fixture();
   const heading = Object.values(studio.nodes).find((node) => node.type === "heading")!;
@@ -1637,7 +1797,7 @@ test("Style keeps selection context and collapsible headings usable at minimum w
   await expect(preview(page, heading.id)).toHaveAttribute("aria-pressed", "true");
   await expect(context).toHaveText(name);
   await expect(style.getByRole("group", { name: "Style scope" })).toContainText("Desktop");
-  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Border & outline", "Appearance", "Effects"]);
+  await expect(headings).toHaveText(["Typography", "Layout & size", "Spacing", "Position & stacking", "Fills", "Border & outline", "Appearance", "Effects", "Clipping & masking"]);
 
   const handle = page.locator('[data-slot="resizable-handle"][aria-orientation="vertical"]').last();
   await handle.press("End");

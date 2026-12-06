@@ -30,6 +30,18 @@ export function normalizeBackgroundImage(value: unknown): string | undefined {
 
 // A comma inside a CSS function or quoted URL is part of that layer.
 export function splitCssList(value = "") {
+  return splitCss(value, ",");
+}
+
+export function splitCssTokens(value: string) {
+  return splitCss(value.trim()).filter(Boolean);
+}
+
+export function splitCssFunctions(value: string) {
+  return splitCss(value.trim(), undefined, true).filter(Boolean);
+}
+
+function splitCss(value: string, delimiter?: ",", splitAfterFunction = false) {
   const entries: string[] = [];
   let depth = 0;
   let quote = "";
@@ -41,8 +53,14 @@ export function splitCssList(value = "") {
       if (char === quote) quote = "";
     } else if (char === '"' || char === "'") quote = char;
     else if (char === "(") depth++;
-    else if (char === ")") depth--;
-    else if (char === "," && depth === 0) {
+    else if (char === ")") {
+      depth--;
+      if (splitAfterFunction && depth === 0) {
+        entries.push(value.slice(start, index + 1).trim());
+        start = index + 1;
+      }
+    }
+    else if (depth === 0 && (delimiter ? char === delimiter : /\s/.test(char))) {
       entries.push(value.slice(start, index).trim());
       start = index + 1;
     }
@@ -76,7 +94,7 @@ export function gradientCss(angle: number, stops: GradientStop[]) {
   return `linear-gradient(${angle}deg, ${stops.map(stop => `${paintColorCss(stop)} ${stop.position}%`).join(", ")})`;
 }
 
-function paintFromImage(value: string): Paint {
+export function paintFromImage(value: string): Paint {
   const source = normalizeBackgroundImage(value);
   if (source) return { type: "image", source };
   const gradient = value.match(/^linear-gradient\(([\s\S]*)\)$/i);

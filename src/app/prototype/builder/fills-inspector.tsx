@@ -22,7 +22,7 @@ function newFill(type: "solid" | "gradient"): Fill {
   };
 }
 
-function FillSelect({ label, value, options, onChange }: {
+export function FillSelect({ label, value, options, onChange }: {
   label: string;
   value: string;
   options: readonly (string | { value: string; label: string })[];
@@ -39,7 +39,7 @@ function FillSelect({ label, value, options, onChange }: {
   </label>;
 }
 
-function PaintColorFields({ value, label, onChange }: {
+export function PaintColorFields({ value, label, onChange }: {
   value: PaintColor;
   label: string;
   onChange: (color: PaintColor) => void;
@@ -68,9 +68,9 @@ function PaintColorFields({ value, label, onChange }: {
   </div>;
 }
 
-function GradientFields({ fill, onChange }: {
-  fill: Extract<Fill, { type: "gradient" }>;
-  onChange: (fill: Fill) => void;
+export function GradientFields<T extends Extract<Fill, { type: "gradient" }>>({ fill, onChange }: {
+  fill: T;
+  onChange: (fill: T) => void;
 }) {
   const [activeStop, setActiveStop] = useState(0);
   const index = Math.min(activeStop, fill.stops.length - 1);
